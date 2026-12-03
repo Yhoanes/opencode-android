@@ -462,6 +462,19 @@ public class MainActivity extends Activity
         }
     }
 
+    private static String tr(String es, String en, String ar) {
+        try {
+            String lang = java.util.Locale.getDefault().getLanguage();
+            if (lang != null) {
+                String low = lang.toLowerCase(java.util.Locale.ROOT);
+                if (low.startsWith("es")) return es;
+                if (low.startsWith("ar")) return ar;
+            }
+        } catch (Throwable ignored) {
+        }
+        return en;
+    }
+
     @Override
     public boolean onShowFileChooser(WebView webView, ValueCallback<Uri[]> callback,
                                       WebChromeClient.FileChooserParams fileChooserParams) {
@@ -472,13 +485,14 @@ public class MainActivity extends Activity
         this.filePathCallback = callback;
 
         Intent chooserIntent = null;
+        String chooserTitle = tr("Seleccionar archivos", "Select Media / Files", "اختر الملفات أو الوسائط");
 
         // 1. Try standard intent built by Chromium WebChromeClient
         if (fileChooserParams != null) {
             try {
                 Intent defaultIntent = fileChooserParams.createIntent();
                 if (defaultIntent != null) {
-                    chooserIntent = Intent.createChooser(defaultIntent, "Select Media / Files");
+                    chooserIntent = Intent.createChooser(defaultIntent, chooserTitle);
                 }
             } catch (Throwable t) {
                 Log.w(TAG, "fileChooserParams.createIntent failed: " + t.getMessage());
@@ -507,7 +521,7 @@ public class MainActivity extends Activity
                     contentIntent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
                 }
             }
-            chooserIntent = Intent.createChooser(contentIntent, "Select Media / Files");
+            chooserIntent = Intent.createChooser(contentIntent, chooserTitle);
         }
 
         try {
@@ -613,7 +627,10 @@ public class MainActivity extends Activity
                     && !android.os.Environment.isExternalStorageManager()) {
                 android.widget.Toast.makeText(
                         this,
-                        "Activa acceso a archivos para abrir carpetas del dispositivo",
+                        tr(
+                                "Activa acceso a archivos para abrir carpetas del dispositivo",
+                                "Enable All Files Access to open device folders",
+                                "فعّل إذن الوصول إلى الملفات لفتح مجلدات الجهاز"),
                         android.widget.Toast.LENGTH_LONG).show();
                 requestStoragePermissions();
                 resolveDirectoryJsCallback(callbackId, "");

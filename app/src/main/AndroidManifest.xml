@@ -1,13 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.oc.ide"
-    android:versionCode="2040201"
-    android:versionName="2.4.2-r1">
+    android:versionCode="2040401"
+    android:versionName="2.4.4-r1">
 
     <!-- targetSdk 28 is REQUIRED: Android 10+ (W^X) only allows exec of a binary
          from the app data dir when the app targets API <= 28. The pure Bionic
          OpenCode core and Linux userspace live in files/runtime/bin and files/usr/bin. -->
     <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="28" />
+
+    <permission
+        android:name="com.oc.ide.permission.INTERNAL_IPC"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="com.oc.ide.permission.INTERNAL_IPC" />
 
     <queries>
         <intent>
@@ -50,6 +55,7 @@
 
     <application
         android:allowBackup="false"
+        android:supportsRtl="true"
         android:hardwareAccelerated="true"
         android:largeHeap="true"
         android:extractNativeLibs="true"
@@ -73,7 +79,7 @@
         -->
         <activity
             android:name="com.oc.ide.ui.MainActivity"
-            android:exported="true"
+            android:exported="false"
             android:theme="@style/SplashTheme"
             android:launchMode="singleTask"
             android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode|density"

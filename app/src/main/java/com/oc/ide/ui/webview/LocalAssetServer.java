@@ -45,10 +45,17 @@ public final class LocalAssetServer {
 
     private static final String TAG = "WebViewHost";
     private static volatile String hostThemeHint = "system";
+    private static volatile String hostLocaleHint = "en";
 
     public static void setHostThemeHint(String mode) {
         if (mode != null && !mode.isEmpty()) {
             hostThemeHint = mode;
+        }
+    }
+
+    public static void setHostLocaleHint(String locale) {
+        if (locale != null && !locale.isEmpty()) {
+            hostLocaleHint = locale;
         }
     }
 
@@ -67,13 +74,15 @@ public final class LocalAssetServer {
         }
 
         // 1. Neutralize PWA ServiceWorker so WebView always routes main-frame HTML through LocalAssetServer
-        if ("/sw.js".equals(path)) {
+        if ("/sw.js".equals(path) || path.endsWith("/sw.js")) {
             String unregSw = "self.addEventListener('install',function(){self.skipWaiting();});"
                     + "self.addEventListener('activate',function(e){e.waitUntil("
                     + "caches.keys().then(function(k){return Promise.all(k.map(function(n){return caches.delete(n);}));})"
                     + ".then(function(){return self.registration.unregister();}));});";
             Map<String, String> headers = new HashMap<>();
+            headers.put("Content-Type", "application/javascript; charset=UTF-8");
             headers.put("Cache-Control", "no-store");
+            headers.put("Service-Worker-Allowed", "/");
             return new WebResourceResponse("application/javascript", "UTF-8", 200, "OK",
                     headers, new ByteArrayInputStream(unregSw.getBytes(StandardCharsets.UTF_8)));
         }
@@ -371,6 +380,7 @@ public final class LocalAssetServer {
                 : "\"Android\"";
         return "(function(){"
                 + "window.__OC_HOST_THEME__=" + JSONObject.quote(hostThemeHint) + ";"
+                + "window.__OC_HOST_LOCALE__=" + JSONObject.quote(hostLocaleHint) + ";"
                 + tokenInit
                 + "try{"
                 + "if(navigator.serviceWorker){"

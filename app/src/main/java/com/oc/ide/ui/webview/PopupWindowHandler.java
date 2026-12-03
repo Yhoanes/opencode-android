@@ -7,11 +7,14 @@ import android.util.Log;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
+import com.oc.ide.bridge.AndroidBridge;
 import com.oc.ide.oauth.OAuthManager;
+import com.oc.ide.util.LoopbackHost;
 
 /**
- * Handles {@code window.open}: the popup is a fresh WebView whose navigations
- * are intercepted for OAuth (Google blocks WebView login).
+ * Handles {@code window.open}: core-origin popups (e.g. OpenCode v2.4.4 pop-out Settings)
+ * navigate inside the authenticated parent WebView, while external URLs are opened in
+ * Chrome Custom Tabs / system browser for OAuth.
  */
 public final class PopupWindowHandler {
 
@@ -19,13 +22,30 @@ public final class PopupWindowHandler {
 
     private final Context context;
     private final OAuthManager oauth;
+    private final AndroidBridge bridge;
 
-    public PopupWindowHandler(Context context, OAuthManager oauth) {
+    public PopupWindowHandler(Context context, OAuthManager oauth, AndroidBridge bridge) {
         this.context = context;
         this.oauth = oauth;
+        this.bridge = bridge;
     }
 
-    public boolean handle(WebView parent, boolean isDialog, boolean isUserGesture,
+    private boolean routePopupUrl(final WebView parent, final String url) {
+        if (url == null || url.isEmpty() || url.equals("about:blank")) {
+            return false;
+        }
+        int port = bridge != null ? bridge.getEnginePort() : -1;
+        if (LoopbackHost.isCoreOriginUrl(url, port)) {
+            if (parent != null) {
+                parent.post(() -> parent.loadUrl(url));
+            }
+            return true;
+        }
+        oauth.openInBrowser(context, url);
+        return true;
+    }
+
+    public boolean handle(final WebView parent, boolean isDialog, boolean isUserGesture,
                           Message resultMsg) {
         Log.i(TAG, "onCreateWindow isDialog=" + isDialog + " isUserGesture=" + isUserGesture);
         WebView popup = new WebView(context);
@@ -36,30 +56,22 @@ public final class PopupWindowHandler {
                 String url = request != null && request.getUrl() != null
                         ? request.getUrl().toString() : null;
                 Log.i(TAG, "popup shouldOverrideUrlLoading url=" + com.oc.ide.util.CoreUrl.stripUrlSecrets(url));
-                if (url != null && !url.isEmpty() && !url.equals("about:blank")) {
-                    oauth.openInBrowser(context, url);
-                    return true;
-                }
-                return false;
+                return routePopupUrl(parent, url);
             }
 
             @Override
             @SuppressWarnings("deprecation")
             public boolean shouldOverrideUrlLoading(WebView v, String url) {
                 Log.i(TAG, "popup shouldOverrideUrlLoading(deprecated) url=" + com.oc.ide.util.CoreUrl.stripUrlSecrets(url));
-                if (url != null && !url.isEmpty() && !url.equals("about:blank")) {
-                    oauth.openInBrowser(context, url);
-                    return true;
-                }
-                return false;
+                return routePopupUrl(parent, url);
             }
 
             @Override
             public void onPageStarted(WebView v, String url, Bitmap favicon) {
                 if (url != null && !url.isEmpty() && !url.equals("about:blank")) {
-                    Log.i(TAG, "popup onPageStarted opened in browser url=" + com.oc.ide.util.CoreUrl.stripUrlSecrets(url));
+                    Log.i(TAG, "popup onPageStarted routed url=" + com.oc.ide.util.CoreUrl.stripUrlSecrets(url));
                     v.stopLoading();
-                    oauth.openInBrowser(context, url);
+                    routePopupUrl(parent, url);
                 }
             }
         });

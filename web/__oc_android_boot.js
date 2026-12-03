@@ -51,6 +51,61 @@
     });
   }
 
+  // Bidirectional RTL writing & LTR code/terminal isolation stylesheet (fixes Issue #1)
+  function installBidiRtlStyles() {
+    try {
+      if (document.getElementById("oc-android-bidi-styles")) return;
+      var style = document.createElement("style");
+      style.id = "oc-android-bidi-styles";
+      style.textContent = [
+        /* Natural per-paragraph RTL/LTR detection for Arabic, Hebrew, Persian & Urdu writing in prompt composer */
+        'textarea, [contenteditable="true"], [role="textbox"], [data-slot="composer-input"], .composer textarea {',
+        "  unicode-bidi: plaintext;",
+        "  text-align: start;",
+        "}",
+        /* Natural bidirectional alignment in rendered chat messages & markdown prose */
+        '.markdown p, .markdown li, .markdown blockquote, [data-component="markdown"] p, [data-component="markdown"] li, [data-slot="message-text"] p {',
+        "  unicode-bidi: plaintext;",
+        "  text-align: start;",
+        "}",
+        /* Keep source code, diffs, terminal grid, and POSIX file paths strictly LTR even when UI is RTL */
+        'pre, code, .xterm, .xterm-screen, .xterm-viewport, [data-component="code"], [data-component="diff"], input.directory-picker-input {',
+        "  direction: ltr;",
+        "  unicode-bidi: isolate;",
+        "}"
+      ].join("\n");
+      (document.head || document.documentElement).appendChild(style);
+    } catch (e) {}
+  }
+
+  var RTL_LOCALES = { ar: 1, he: 1, ur: 1, pa: 1, fa: 1, dv: 1 };
+
+  // Seed Android device language on very first launch before SolidJS hydrates opencode.global.dat:language
+  function seedInitialHostLocaleOnce() {
+    try {
+      var stored = localStorage.getItem("opencode.global.dat:language");
+      if (stored) {
+        var parsed = JSON.parse(stored);
+        if (parsed && typeof parsed.locale === "string" && parsed.locale) {
+          if (RTL_LOCALES[parsed.locale]) {
+            document.documentElement.lang = parsed.locale;
+            document.documentElement.dir = "rtl";
+          }
+          return;
+        }
+      }
+      var hostLoc = typeof window.__OC_HOST_LOCALE__ === "string" ? window.__OC_HOST_LOCALE__.trim() : "";
+      if (!hostLoc) return;
+      localStorage.setItem("opencode.global.dat:language", JSON.stringify({ locale: hostLoc }));
+      document.cookie = "oc_locale=" + encodeURIComponent(hostLoc) + "; Path=/; Max-Age=31536000; SameSite=Lax";
+      document.documentElement.lang = hostLoc;
+      document.documentElement.dir = RTL_LOCALES[hostLoc] ? "rtl" : "ltr";
+    } catch (e) {}
+  }
+
+  installBidiRtlStyles();
+  seedInitialHostLocaleOnce();
+
   // Exact UTF-8 base64url decoder matching OpenCode's _assets/encode-*.js
   function decodeBase64Url(encoded) {
     try {
@@ -66,7 +121,7 @@
     }
   }
 
-  // 1. OpenCode v2.3+ route guard & one-time default workspace registration (/storage/emulated/0/Documents/OpenCode)
+  // 1. OpenCode v2.4+ route guard & one-time default workspace registration (/storage/emulated/0/Documents/OpenCode)
   var origReplaceState = history.replaceState;
   var origPushState = history.pushState;
 
@@ -74,10 +129,16 @@
     var segs = String(pathname || "/").split("/").filter(Boolean);
     if (segs.length === 0) return true;
     var first = segs[0];
-    if (first === "settings" || first === "connect" || first === "components" || first === "new-session") {
+    if (
+      first === "settings" ||
+      first === "connect" ||
+      first === "components" ||
+      first === "new-session" ||
+      first === "automations"
+    ) {
       return true;
     }
-    if (first === "server" && segs.length >= 4 && segs[2] === "session") {
+    if (first === "server" && segs.length >= 4 && (segs[2] === "session" || segs[2] === "automations")) {
       return true;
     }
     return false;
@@ -170,9 +231,11 @@
     return false;
   }
 
-  // 4. Bi-directional theme sync (OpenCode <-> Android status/nav bars & dynamic launcher icon)
+  // 4. Bi-directional theme & language sync (OpenCode <-> Android status/nav bars & injected surfaces)
   var lastSyncedVisual = "";
   var lastSyncedPref = "";
+  var lastDocLang = "";
+  var lastDocDir = "";
   function syncHostTheme() {
     if (!host) return;
     try {
@@ -189,6 +252,14 @@
         lastSyncedPref = pref;
         host.setTheme(pref);
       }
+      var curLang = document.documentElement.lang || "";
+      var curDir = document.documentElement.dir || "";
+      if (curLang !== lastDocLang || curDir !== lastDocDir) {
+        lastDocLang = curLang;
+        lastDocDir = curDir;
+        renderPluginsCatalogIfMounted(true);
+        updateAboutLinkLabel();
+      }
     } catch (e) {}
   }
 
@@ -196,7 +267,7 @@
     var themeObs = new MutationObserver(syncHostTheme);
     themeObs.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ["data-color-scheme", "data-theme", "class"]
+      attributeFilter: ["data-color-scheme", "data-theme", "class", "lang", "dir"]
     });
   } catch (e) {}
 
@@ -215,26 +286,65 @@
     }
   });
 
-  // 6. Language helper matching OpenCode's active UI language
-  function isSpanishUi() {
+  // 6. Trilingual UI helper matching OpenCode's active UI language ("es" | "ar" | "en")
+  function detectUiLang() {
     try {
       var docLang = (document.documentElement.lang || "").toLowerCase();
-      if (docLang.indexOf("es") === 0) return true;
-      if (docLang.indexOf("en") === 0) return false;
+      if (docLang.indexOf("ar") === 0) return "ar";
+      if (docLang.indexOf("es") === 0) return "es";
+      if (docLang.indexOf("en") === 0) return "en";
+
+      var rawStored = localStorage.getItem("opencode.global.dat:language");
+      if (rawStored) {
+        var stObj = JSON.parse(rawStored);
+        var loc = stObj && stObj.locale ? String(stObj.locale).toLowerCase() : "";
+        if (loc === "ar") return "ar";
+        if (loc === "es") return "es";
+        if (loc) return "en";
+      }
+
       var heading = document.querySelector(
         ".settings-extension-heading, .settings-tab-header h2, .directory-picker [data-slot='dialog-title']"
       );
-      if (heading && /extensiones|disponible|proveedores|acerca|proyecto|carpeta/i.test(heading.textContent || "")) {
-        return true;
+      if (heading) {
+        var htxt = heading.textContent || "";
+        if (/[\u0600-\u06FF]/.test(htxt)) return "ar";
+        if (/extensiones|disponible|proveedores|acerca|proyecto|carpeta/i.test(htxt)) return "es";
       }
-      return (navigator.language || "").toLowerCase().indexOf("es") === 0;
+
+      var navLang = (navigator.language || "").toLowerCase();
+      if (navLang.indexOf("ar") === 0) return "ar";
+      if (navLang.indexOf("es") === 0) return "es";
+      return "en";
     } catch (e) {
-      return true;
+      return "en";
     }
   }
 
-  function tr(esText, enText) {
-    return isSpanishUi() ? esText : enText;
+  function tr(esText, enText, arText) {
+    var lang = detectUiLang();
+    if (lang === "ar" && arText) return arText;
+    if (lang === "es") return esText;
+    return enText;
+  }
+
+  function parseSemverParts(v) {
+    var clean = String(v || "0.0.0").replace(/^[vV]+/, "").split("-")[0];
+    var parts = clean.split(".");
+    return [
+      parseInt(parts[0], 10) || 0,
+      parseInt(parts[1], 10) || 0,
+      parseInt(parts[2], 10) || 0
+    ];
+  }
+
+  function isVersionAtLeast(candidate, baseline) {
+    var a = parseSemverParts(candidate);
+    var b = parseSemverParts(baseline);
+    for (var i = 0; i < 3; i++) {
+      if (a[i] !== b[i]) return a[i] > b[i];
+    }
+    return true;
   }
 
   // 7. Native OpenCode Integrations (zero foreign floating buttons):
@@ -364,11 +474,12 @@
               version: c.version || "1.0.0",
               description: c.description || "",
               descriptionEs: c.description || "",
+              descriptionAr: c.descriptionAr || c.description || "",
               archiveUrl: url
             };
             list.push(item);
             byName[slug] = item;
-          } else {
+          } else if (!c.version || isVersionAtLeast(c.version, byName[slug].version)) {
             byName[slug].archiveUrl = url;
             if (c.version) byName[slug].version = c.version;
           }
@@ -484,7 +595,9 @@
     pluginCallbacks[cbId] = function (res) {
       delete busyPlugins[p.name];
       if (!res || !res.ok) {
-        pluginErrors[p.name] = (res && res.error) || tr("Error al instalar el plugin", "Plugin installation failed");
+        pluginErrors[p.name] =
+          (res && res.error) ||
+          tr("Error al instalar el plugin", "Plugin installation failed", "فشل تثبيت الإضافة");
       } else {
         triggerOpenCodeHotReload();
       }
@@ -591,7 +704,7 @@
       : null;
     if (!scope) return null;
     var inp = scope.querySelector(
-      '.settings-search input, input[type="search"], input[placeholder*="Buscar"], input[placeholder*="Search"]'
+      '.settings-search input, input[type="search"], input[placeholder*="Buscar"], input[placeholder*="Search"], input[placeholder*="بحث"]'
     );
     if (inp && !inp.hasAttribute("data-oc-search-bound")) {
       inp.setAttribute("data-oc-search-bound", "1");
@@ -626,7 +739,15 @@
       currentSearchQuery = q;
       forceRebuild = true;
     }
-    var sig = q + "|" + Object.keys(busyPlugins).join(",") + "|" + Object.keys(pluginErrors).join(",");
+    var uiLang = detectUiLang();
+    var sig =
+      uiLang +
+      "|" +
+      q +
+      "|" +
+      Object.keys(busyPlugins).join(",") +
+      "|" +
+      Object.keys(pluginErrors).join(",");
     if (!forceRebuild && container.getAttribute("data-rendered-sig") === sig) {
       return;
     }
@@ -634,14 +755,15 @@
 
     loadCatalog(function (plugins) {
       var installedMap = parseInstalledMap();
-      var es = isSpanishUi();
+      var lang = detectUiLang();
       var filtered = plugins.filter(function (p) {
         if (!currentSearchQuery) return true;
         var hay = (
           (p.name || "") + " " +
           (p.displayName || "") + " " +
           (p.description || "") + " " +
-          (p.descriptionEs || "")
+          (p.descriptionEs || "") + " " +
+          (p.descriptionAr || "")
         ).toLowerCase();
         return hay.indexOf(currentSearchQuery) !== -1;
       });
@@ -656,7 +778,12 @@
         var busyState = busyPlugins[p.name];
         var errText = pluginErrors[p.name];
         var ver = (st && st.version) || p.version || "1.0.0";
-        var desc = es ? (p.descriptionEs || p.description || "") : (p.description || "");
+        var desc =
+          lang === "ar"
+            ? (p.descriptionAr || p.description || "")
+            : lang === "es"
+              ? (p.descriptionEs || p.description || "")
+              : (p.description || "");
 
         var row = document.createElement("div");
         row.className = "settings-extension-row";
@@ -683,6 +810,7 @@
         titleLine.appendChild(nameEl);
 
         var verEl = document.createElement("span");
+        verEl.setAttribute("dir", "ltr");
         verEl.className = "text-11-regular text-v2-text-text-muted shrink-0";
         verEl.textContent = "v" + ver;
         titleLine.appendChild(verEl);
@@ -691,6 +819,7 @@
 
         if (desc) {
           var descEl = document.createElement("span");
+          descEl.setAttribute("dir", "auto");
           descEl.className = "text-11-regular text-v2-text-text-muted";
           descEl.style.display = "-webkit-box";
           descEl.style.webkitLineClamp = "2";
@@ -703,6 +832,7 @@
 
         if (errText) {
           var errEl = document.createElement("span");
+          errEl.setAttribute("dir", "auto");
           errEl.className = "settings-server-dialog-error";
           errEl.textContent = errText;
           textCol.appendChild(errEl);
@@ -716,8 +846,8 @@
 
         if (!isInstalled) {
           var instLabel = busyState === "installing"
-            ? tr("Instalando…", "Installing…")
-            : tr("Instalar", "Install");
+            ? tr("Instalando…", "Installing…", "جارٍ التثبيت…")
+            : tr("Instalar", "Install", "تثبيت");
           trailing.appendChild(
             createNativeButton(instLabel, "submit", "small", !!busyState, function () {
               handleInstallPlugin(p);
@@ -725,8 +855,8 @@
           );
         } else {
           var uninstLabel = busyState === "removing"
-            ? tr("Quitando…", "Removing…")
-            : tr("Desinstalar", "Uninstall");
+            ? tr("Quitando…", "Removing…", "جارٍ الإزالة…")
+            : tr("Desinstalar", "Uninstall", "إزالة");
           trailing.appendChild(
             createNativeButton(uninstLabel, "ghost-muted", "small", !!busyState, function () {
               handleUninstallPlugin(p);
@@ -756,29 +886,36 @@
     var nextLabel;
 
     if (t === "checking" || t === "checking for updates") {
-      nextLabel = tr("Buscando actualizaciones…", "Checking for updates…");
+      nextLabel = tr("Buscando actualizaciones…", "Checking for updates…", "جارٍ التحقق من التحديثات…");
     } else if (t === "available for download" || t === "downloading") {
       var pct = typeof st.progress === "number" && st.progress >= 0
         ? " (" + Math.round(st.progress) + "%)"
         : "";
       nextLabel = tr(
         "Descargando actualización" + (ver ? " v" + ver : "") + pct + "…",
-        "Downloading update" + (ver ? " v" + ver : "") + pct + "…"
+        "Downloading update" + (ver ? " v" + ver : "") + pct + "…",
+        "جارٍ تنزيل التحديث" + (ver ? " v" + ver : "") + pct + "…"
       );
     } else if (t === "ready") {
       nextLabel = tr(
         "Instalar actualización disponible" + (ver ? " (v" + ver + ")" : ""),
-        "Install available update" + (ver ? " (v" + ver + ")" : "")
+        "Install available update" + (ver ? " (v" + ver + ")" : ""),
+        "تثبيت التحديث المتاح" + (ver ? " (v" + ver + ")" : "")
       );
     } else if (st.result === "up-to-date") {
       nextLabel = tr(
         "OpenCode está actualizado" + (installedVer ? " (v" + installedVer + ")" : "") + " · Buscar de nuevo",
-        "OpenCode is up to date" + (installedVer ? " (v" + installedVer + ")" : "") + " · Check again"
+        "OpenCode is up to date" + (installedVer ? " (v" + installedVer + ")" : "") + " · Check again",
+        "OpenCode محدّث" + (installedVer ? " (v" + installedVer + ")" : "") + " · تحقق مجدداً"
       );
     } else if (st.result === "error") {
-      nextLabel = tr("Reintentar búsqueda de actualizaciones", "Retry update check");
+      nextLabel = tr(
+        "Reintentar búsqueda de actualizaciones",
+        "Retry update check",
+        "إعادة محاولة البحث عن التحديثات"
+      );
     } else {
-      nextLabel = tr("Buscar actualizaciones", "Check for updates");
+      nextLabel = tr("Buscar actualizaciones", "Check for updates", "التحقق من التحديثات");
     }
 
     if (btn.textContent !== nextLabel) {
@@ -837,7 +974,7 @@
     var inp = picker.querySelector("input.directory-picker-input") || picker.querySelector('input[role="combobox"]');
     if (!inp) return false;
     try {
-      // Trailing slash guarantees Ye(e) === -1 in OpenCode v2.3.0's combobox so Enter triggers choose.directory directly
+      // Trailing slash guarantees Ye(e) === -1 in OpenCode v2's combobox so Enter triggers choose.directory directly
       var normalized = targetPath === "/" ? "/" : targetPath.replace(/\/+$/, "") + "/";
       var setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value");
       if (setter && setter.set) {
@@ -908,7 +1045,7 @@
 
     // Only enhance folder-selection mode (skip single-file picker mode)
     var submitBtn = picker.querySelector('button[data-variant="contrast"]');
-    if (submitBtn && /archivo|file/i.test(submitBtn.textContent || "")) {
+    if (submitBtn && /archivo|file|ملف/i.test(submitBtn.textContent || "")) {
       return;
     }
 
@@ -922,7 +1059,7 @@
 
     // 1. Quick jump to /storage/emulated/0 inside OpenCode's built-in tree
     var storageBtn = createNativeButton(
-      tr("Almacenamiento", "Storage"),
+      tr("Almacenamiento", "Storage", "التخزين"),
       "ghost",
       "normal",
       false,
@@ -935,7 +1072,7 @@
 
     // 2. Native Android File Manager folder picker (supports creating new folders natively)
     var safBtn = createNativeButton(
-      tr("Gestor de archivos", "File Manager"),
+      tr("Gestor de archivos", "File Manager", "مدير الملفات"),
       "secondary",
       "normal",
       false,
@@ -981,6 +1118,7 @@
     requestAnimationFrame(function () {
       syncScheduled = false;
       cleanupLegacyFloatingNodes();
+      installBidiRtlStyles();
       if (document.querySelector(".settings-extensions-tabs")) {
         renderPluginsCatalogIfMounted(false);
       }
@@ -1036,6 +1174,7 @@
 
   function initOnDomReady() {
     cleanupLegacyFloatingNodes();
+    installBidiRtlStyles();
     if (!checkRootReady()) {
       var readyObs = new MutationObserver(function () {
         if (checkRootReady()) {

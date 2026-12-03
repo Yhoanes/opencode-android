@@ -317,10 +317,7 @@ public final class ShellBridgeInstaller {
         sb.append("echo \"OC_OPEN_URL=$URL\"\n");
         sb.append("printf '%s\\n' \"$URL\" >> ").append(queuePath).append(" 2>/dev/null || true\n");
         sb.append("if [ -x /system/bin/am ]; then\n");
-        sb.append("  /system/bin/am broadcast -a com.oc.ide.ACTION_OPEN_URL -p ").append(pkg).append(" --es url \"$URL\" >/dev/null 2>&1 || true\n");
-        if (!"com.oc.ide".equals(pkg)) {
-            sb.append("  /system/bin/am broadcast -a com.oc.ide.ACTION_OPEN_URL -p com.oc.ide --es url \"$URL\" >/dev/null 2>&1 || true\n");
-        }
+        sb.append("  /system/bin/am broadcast -a ").append(pkg).append(".ACTION_OPEN_URL -p ").append(pkg).append(" --es url \"$URL\" >/dev/null 2>&1 || true\n");
         sb.append("  /system/bin/am start -a android.intent.action.VIEW -d \"$URL\" >/dev/null 2>&1 || true\n");
         sb.append("fi\n");
         sb.append("exit 0\n");

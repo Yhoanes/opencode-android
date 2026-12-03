@@ -46,7 +46,7 @@ public final class WebViewHost {
         installServiceWorkerInterceptor(context.getApplicationContext(), assetServer, bridge);
         this.webView = WebViewFactory.create(context, bridge, theme);
         this.webView.setWebChromeClient(new AgyWebChromeClient(
-                new PopupWindowHandler(context, oauth), fileChooserCallback, bridge));
+                new PopupWindowHandler(context, oauth, bridge), fileChooserCallback, bridge));
         this.webView.setWebViewClient(new AgyWebViewClient(
                 context, oauth, assetServer, bridge, new Listener() {
             @Override

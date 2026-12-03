@@ -1,0 +1,13 @@
+* text=auto eol=lf
+*.apk binary
+*.dex binary
+*.gz binary
+*.jar binary
+*.p12 binary
+*.png binary
+*.so binary
+*.tar binary
+*.zip binary
+core/tools/opencode-pty binary
+env/overlay/bin/agy-box binary
+env/overlay/bin/rg binary

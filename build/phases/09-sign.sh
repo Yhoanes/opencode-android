@@ -40,6 +40,10 @@ if [ "${DEV_MODE:-0}" -eq 0 ]; then
         log "  Signing APK with local fallback keystore ($SIGN_ALIAS)"
     fi
 else
+    SIGN_KS="${HOME:-.}/.android/debug.keystore"
+    SIGN_ALIAS="androiddebugkey"
+    SIGN_STORE_PASS="android"
+    SIGN_KEY_PASS="android"
     log "  Signing DEV APK with debug keystore ($SIGN_ALIAS)"
 fi
 

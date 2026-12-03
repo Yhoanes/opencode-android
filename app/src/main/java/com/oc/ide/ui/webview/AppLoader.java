@@ -63,6 +63,7 @@ public final class AppLoader {
         }
 
         LocalAssetServer.setHostThemeHint(hostTheme);
+        LocalAssetServer.setHostLocaleHint(resolveOpenCodeLocale());
         bridge.setCoreOriginActive(true);
         try {
             File defaultWs = new RuntimePaths(context).getDefaultWorkspaceDir();
@@ -74,5 +75,39 @@ public final class AppLoader {
             Log.w(TAG, "default workspace mkdirs warning: " + e.getMessage());
         }
         webView.loadUrl("http://127.0.0.1:" + port + "/");
+    }
+
+    private static String resolveOpenCodeLocale() {
+        try {
+            java.util.Locale loc = java.util.Locale.getDefault();
+            if (loc == null) return "en";
+            String lang = loc.getLanguage() != null ? loc.getLanguage().toLowerCase(java.util.Locale.ROOT) : "";
+            String country = loc.getCountry() != null ? loc.getCountry().toUpperCase(java.util.Locale.ROOT) : "";
+            String script = Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && loc.getScript() != null
+                    ? loc.getScript() : "";
+            if ("iw".equals(lang)) return "he";
+            if ("in".equals(lang)) return "id";
+            if ("nb".equals(lang) || "nn".equals(lang)) return "no";
+            if ("pt".equals(lang)) return "br";
+            if ("zh".equals(lang)) {
+                if ("Hant".equalsIgnoreCase(script) || "TW".equals(country) || "HK".equals(country) || "MO".equals(country)) {
+                    return "zht";
+                }
+                return "zh";
+            }
+            String[] supported = {
+                    "en", "zh", "zht", "ko", "de", "es", "fr", "da", "ja", "pl", "ru", "uk",
+                    "bs", "ar", "he", "no", "br", "th", "tr", "hi", "nl", "id", "vi", "it",
+                    "ur", "pa", "az", "fi", "sv", "am", "bg", "bn", "ca", "cs", "dv", "dz",
+                    "el", "et", "fa", "fo", "hr", "hu", "hy", "is", "ka", "km", "lo", "lt",
+                    "lv", "mk", "mn", "ms", "my", "ne", "ro", "si", "sk", "sl", "sq", "sr",
+                    "tg", "tk", "uz"
+            };
+            for (String s : supported) {
+                if (s.equals(lang)) return s;
+            }
+        } catch (Throwable ignored) {
+        }
+        return "en";
     }
 }

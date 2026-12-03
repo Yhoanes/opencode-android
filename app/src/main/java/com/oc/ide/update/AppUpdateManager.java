@@ -89,17 +89,17 @@ public final class AppUpdateManager {
     private volatile boolean pendingInstallAfterPermission = false;
     private volatile WeakReference<WebView> activeWebViewRef = new WeakReference<>(null);
 
-    private static boolean isSpanishLocale() {
+    private static String tr(String es, String en, String ar) {
         try {
             String lang = Locale.getDefault().getLanguage();
-            return lang != null && lang.toLowerCase(Locale.ROOT).startsWith("es");
+            if (lang != null) {
+                String low = lang.toLowerCase(Locale.ROOT);
+                if (low.startsWith("es")) return es;
+                if (low.startsWith("ar")) return ar;
+            }
         } catch (Throwable t) {
-            return true;
         }
-    }
-
-    private static String tr(String es, String en) {
-        return isSpanishLocale() ? es : en;
+        return en;
     }
 
     private AppUpdateManager(Context context) {
@@ -371,14 +371,15 @@ public final class AppUpdateManager {
         long now = System.currentTimeMillis();
         if (checkInFlight) {
             if (manual) {
-                showToast(tr("Buscando actualizaciones…", "Checking for updates…"));
+                showToast(tr("Buscando actualizaciones…", "Checking for updates…", "جارٍ التحقق من التحديثات…"));
             }
             return;
         }
         if (STATE_READY.equals(stateType) && targetVersion != null && getStagedApkFile(appContext).isFile()) {
             if (manual) {
                 showToast(tr("Actualización v" + targetVersion + " lista para instalar",
-                        "Update v" + targetVersion + " is ready to install"));
+                        "Update v" + targetVersion + " is ready to install",
+                        "التحديث v" + targetVersion + " جاهز للتثبيت"));
             }
             updateState(STATE_READY, targetVersion);
             return;
@@ -413,7 +414,8 @@ public final class AppUpdateManager {
                 updateState(STATE_IDLE, null);
                 if (manual) {
                     showToast(tr("OpenCode está actualizado (v" + installedVer + ")",
-                            "OpenCode is up to date (v" + installedVer + ")"));
+                            "OpenCode is up to date (v" + installedVer + ")",
+                            "OpenCode محدّث (v" + installedVer + ")"));
                 }
                 return;
             }
@@ -423,7 +425,8 @@ public final class AppUpdateManager {
                 updateState(STATE_IDLE, null);
                 if (manual) {
                     showToast(tr("OpenCode está actualizado (v" + installedVer + ")",
-                            "OpenCode is up to date (v" + installedVer + ")"));
+                            "OpenCode is up to date (v" + installedVer + ")",
+                            "OpenCode محدّث (v" + installedVer + ")"));
                 }
                 return;
             }
@@ -433,19 +436,22 @@ public final class AppUpdateManager {
                 updateState(STATE_IDLE, null);
                 if (manual) {
                     showToast(tr("OpenCode está actualizado (v" + installedVer + ")",
-                            "OpenCode is up to date (v" + installedVer + ")"));
+                            "OpenCode is up to date (v" + installedVer + ")",
+                            "OpenCode محدّث (v" + installedVer + ")"));
                 }
                 return;
             }
 
             JSONArray assets = release.optJSONArray("assets");
-            JSONObject chosenAsset = selectApkAsset(assets);
+            boolean isDev = appContext.getPackageName().endsWith(".dev");
+            JSONObject chosenAsset = selectApkAsset(assets, isDev);
             if (chosenAsset == null) {
                 this.lastCheckResult = "up-to-date";
                 updateState(STATE_IDLE, null);
                 if (manual) {
                     showToast(tr("La versión v" + remoteVer + " aún no incluye APK",
-                            "Release v" + remoteVer + " has no APK asset yet"));
+                            "Release v" + remoteVer + " has no APK asset yet",
+                            "الإصدار v" + remoteVer + " لا يتضمن ملف APK بعد"));
                 }
                 return;
             }
@@ -469,7 +475,8 @@ public final class AppUpdateManager {
                     updateState(STATE_READY, remoteVer);
                     if (manual) {
                         showToast(tr("Actualización v" + remoteVer + " lista para instalar",
-                                "Update v" + remoteVer + " ready to install"));
+                                "Update v" + remoteVer + " ready to install",
+                                "التحديث v" + remoteVer + " جاهز للتثبيت"));
                     }
                     return;
                 }
@@ -505,7 +512,8 @@ public final class AppUpdateManager {
             updateState(STATE_READY, remoteVer);
             if (manual) {
                 showToast(tr("Actualización v" + remoteVer + " descargada — toca para instalar",
-                        "Update v" + remoteVer + " downloaded — tap to install"));
+                        "Update v" + remoteVer + " downloaded — tap to install",
+                        "تم تنزيل التحديث v" + remoteVer + " — اضغط للتثبيت"));
             }
         } catch (Throwable t) {
             Log.w(TAG, "Update check failed: " + t.getMessage());
@@ -514,12 +522,13 @@ public final class AppUpdateManager {
             updateState(STATE_IDLE, null);
             if (manual) {
                 showToast(tr("Error al buscar actualizaciones: " + t.getMessage(),
-                        "Update check failed: " + t.getMessage()));
+                        "Update check failed: " + t.getMessage(),
+                        "فشل التحقق من التحديثات: " + t.getMessage()));
             }
         }
     }
 
-    private static JSONObject selectApkAsset(JSONArray assets) {
+    private static JSONObject selectApkAsset(JSONArray assets, boolean isDev) {
         if (assets == null || assets.length() == 0) {
             return null;
         }
@@ -528,12 +537,21 @@ public final class AppUpdateManager {
             JSONObject a = assets.optJSONObject(i);
             if (a == null) continue;
             String name = a.optString("name", "");
-            String lower = name.toLowerCase();
-            if (lower.endsWith(".apk")) {
-                if (lower.startsWith("opencode")) {
+            String lower = name.toLowerCase(Locale.ROOT);
+            if (!lower.endsWith(".apk")) continue;
+            boolean assetIsDev = lower.contains("-dev") || lower.contains("_dev");
+            if (isDev) {
+                if (assetIsDev && lower.startsWith("opencode")) {
                     return a;
                 }
-                if (fallbackApk == null) {
+                if (assetIsDev && fallbackApk == null) {
+                    fallbackApk = a;
+                }
+            } else {
+                if (!assetIsDev && lower.startsWith("opencode")) {
+                    return a;
+                }
+                if (!assetIsDev && fallbackApk == null) {
                     fallbackApk = a;
                 }
             }
@@ -790,7 +808,7 @@ public final class AppUpdateManager {
             String pkg = appContext.getPackageName();
             String remoteTmp = "/data/local/tmp/oc_ota_" + pkg.replace('.', '_') + ".apk";
 
-            showToast(tr("Instalando actualización vía Shizuku…", "Installing update via Shizuku…"));
+            showToast(tr("Instalando actualización vía Shizuku…", "Installing update via Shizuku…", "جارٍ تثبيت التحديث عبر Shizuku…"));
 
             ProcessBuilder pb = new ProcessBuilder(
                     rish.getAbsolutePath(),
@@ -864,7 +882,8 @@ public final class AppUpdateManager {
                     && !appContext.getPackageManager().canRequestPackageInstalls()) {
                 pendingInstallAfterPermission = true;
                 showToast(tr("Permite 'Instalar apps desconocidas' para actualizar",
-                        "Allow 'Install unknown apps' to apply update"));
+                        "Allow 'Install unknown apps' to apply update",
+                        "اسمح بـ 'تثبيت التطبيقات غير المعروفة' لتطبيق التحديث"));
                 Intent permIntent = new Intent(
                         Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                         Uri.parse("package:" + appContext.getPackageName()));
@@ -885,7 +904,8 @@ public final class AppUpdateManager {
         } catch (Throwable t) {
             Log.e(TAG, "Failed to launch system package installer: " + t.getMessage());
             showToast(tr("No se pudo abrir el instalador: " + t.getMessage(),
-                    "Cannot launch installer: " + t.getMessage()));
+                    "Cannot launch installer: " + t.getMessage(),
+                    "تعذّر فتح المثبّت: " + t.getMessage()));
         }
     }
 
@@ -945,9 +965,11 @@ public final class AppUpdateManager {
             PendingIntent pi = PendingIntent.getActivity(appContext, UPDATE_NOTIFICATION_ID, tapIntent, piFlags);
 
             String title = tr("OpenCode v" + version + " listo para instalar",
-                    "OpenCode v" + version + " ready to install");
+                    "OpenCode v" + version + " ready to install",
+                    "OpenCode v" + version + " جاهز للتثبيت");
             String body = tr("Actualización descargada y verificada. Toca para instalar sin perder tus datos.",
-                    "Update downloaded and verified. Tap to install without losing data.");
+                    "Update downloaded and verified. Tap to install without losing data.",
+                    "تم تنزيل التحديث والتحقق منه. اضغط للتثبيت دون فقدان بياناتك.");
             Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                     ? new Notification.Builder(appContext, UPDATES_CHANNEL_ID)
                     : new Notification.Builder(appContext);

@@ -26,7 +26,6 @@ required = [
     "assets/web/__oc_plugins_catalog.json",
     "assets/web/opencode-icon.png",
     "assets/env/bootstrap/bootstrap.tar.gz",
-    "assets/env/overlay/bin/oc-box",
     "assets/env/overlay/bin/agy-box",
     "assets/env/overlay/bin/rg",
     "assets/env/overlay/lib/libpcre2-8.so",
@@ -79,6 +78,18 @@ with zipfile.ZipFile(apk, "r") as z:
     if pty_sha != manifest["files"].get("bin/opencode-pty"):
         sys.exit("[verify] FAIL bin/opencode-pty sha256 mismatch in manifest.json")
     print("[verify] Pure Bionic ARM64 bin/opencode-pty ok (%d bytes, sha256=%s...)" % (len(pty_bytes), pty_sha[:16]))
+
+    # 4. Verify zero CRLF shebangs in packaged Android runtime & userspace shell scripts
+    crlf_scripts = []
+    for n in names:
+        if n.startswith(("assets/runtime/bin/", "assets/env/pkg/", "assets/env/overlay/bin/")) and not n.endswith("/"):
+            with z.open(n) as f:
+                head = f.read(256)
+            if head.startswith(b"#!") and b"\r\n" in head:
+                crlf_scripts.append(n)
+    if crlf_scripts:
+        sys.exit("[verify] FAIL CRLF line endings detected in packaged Android scripts: %r" % crlf_scripts)
+    print("[verify] Packaged Android shell scripts LF line-endings ok")
 PY
 
 # Clean intermediate build scratch while preserving build/{lib,phases,tools}

@@ -70,6 +70,7 @@ public final class EnvInstaller {
                 TermuxPrefixRewriter.rewrite(prefix);
                 FileModeUtil.recursiveSetExec(new File(prefix, "bin"));
                 FileModeUtil.recursiveSetExec(new File(prefix, "libexec"));
+                ensureBoxAlias(new File(prefix, "bin"));
             } catch (Exception e) {
                 Log.w(TAG, "best-effort pkg/overlay refresh skipped: " + e.getMessage());
             }
@@ -106,6 +107,7 @@ public final class EnvInstaller {
         FileModeUtil.recursiveSetExec(new File(prefix, "bin"));
         FileModeUtil.recursiveSetExec(new File(prefix, "libexec"));
         FileModeUtil.setExec(new File(prefix, "libexec/pkg/pkg"));
+        ensureBoxAlias(new File(prefix, "bin"));
         // Ship the reusable post-install fixer: users run it after pip/npm so
         // newly written console scripts are repointed at our prefix too.
         File fixPaths = new File(prefix, EnvPaths.FIX_PATHS_REL);
@@ -120,6 +122,32 @@ public final class EnvInstaller {
 
         Log.i(TAG, "env install complete: " + prefix);
         return true;
+    }
+
+    private static void ensureBoxAlias(File binDir) {
+        if (binDir == null || !binDir.isDirectory()) return;
+        File agyBox = new File(binDir, "agy-box");
+        File ocBox = new File(binDir, "oc-box");
+        if (!agyBox.isFile()) return;
+        try {
+            android.system.Os.lstat(ocBox.getAbsolutePath());
+            ocBox.delete();
+        } catch (Throwable ignored) {
+        }
+        try {
+            android.system.Os.symlink("agy-box", ocBox.getAbsolutePath());
+        } catch (Throwable t) {
+            try (java.io.FileInputStream in = new java.io.FileInputStream(agyBox);
+                 OutputStream out = new FileOutputStream(ocBox)) {
+                byte[] buf = new byte[16384];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    out.write(buf, 0, n);
+                }
+            } catch (IOException ignored) {
+            }
+            FileModeUtil.setExec(ocBox);
+        }
     }
 
     private static void writeMarker(File prefix) {

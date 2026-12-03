@@ -24,7 +24,7 @@ fi
 
 [ -d "$ENV_ROOT/pkg" ]                    || die "env pkg missing: $ENV_ROOT/pkg"
 [ -d "$ENV_ROOT/overlay" ]                || die "env overlay missing: $ENV_ROOT/overlay"
-[ -f "$ENV_ROOT/overlay/bin/oc-box" ]     || die "compiled oc-box missing: $ENV_ROOT/overlay/bin/oc-box"
+[ -f "$ENV_ROOT/overlay/bin/agy-box" ]    || die "compiled agy-box missing: $ENV_ROOT/overlay/bin/agy-box"
 [ -f "$ENV_ROOT/overlay/bin/rg" ]         || die "ripgrep (rg) missing: $ENV_ROOT/overlay/bin/rg"
 [ -f "$ENV_ROOT/overlay/lib/libpcre2-8.so" ] || die "libpcre2-8.so missing: $ENV_ROOT/overlay/lib/libpcre2-8.so"
 

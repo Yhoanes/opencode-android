@@ -1,6 +1,6 @@
 [package]
 name = "opencode-pty"
-version = "2.4.2"
+version = "2.4.4"
 edition = "2021"
 authors = ["Yhoanes <https://github.com/Yhoanes>"]
 description = "Native Android Bionic ARM64 persistent PTY & pipe daemon (Protocol v9) for OpenCode for Android"

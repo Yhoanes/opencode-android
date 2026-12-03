@@ -50,6 +50,7 @@ if [ "$DEV_MODE" -eq 1 ]; then
 
     sed -i "s|package=\"$PKG\"|package=\"$PKG_DEV\"|g" "$TARGET_MANIFEST"
     sed -i "s|android:authorities=\"$PKG.updateprovider\"|android:authorities=\"$PKG_DEV.updateprovider\"|g" "$TARGET_MANIFEST"
+    sed -i "s|android:name=\"$PKG.permission.INTERNAL_IPC\"|android:name=\"$PKG_DEV.permission.INTERNAL_IPC\"|g" "$TARGET_MANIFEST"
     sed -i "s|<action android:name=\"$PKG.ACTION_TORCH\"|<action android:name=\"$PKG_DEV.ACTION_TORCH\"|g" "$TARGET_MANIFEST"
     sed -i "s|<application|<application android:debuggable=\"true\"|g" "$TARGET_MANIFEST"
 fi

@@ -85,13 +85,15 @@ public final class OpenUrlWatcher {
         } catch (Throwable ignored) {
         }
         try {
-            IntentFilter filter = new IntentFilter("com.oc.ide.ACTION_OPEN_URL");
+            String action = appContext.getPackageName() + ".ACTION_OPEN_URL";
+            String ipcPerm = appContext.getPackageName() + ".permission.INTERNAL_IPC";
+            IntentFilter filter = new IntentFilter(action);
             if (Build.VERSION.SDK_INT >= 33) {
-                appContext.registerReceiver(openUrlReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+                appContext.registerReceiver(openUrlReceiver, filter, ipcPerm, null, Context.RECEIVER_NOT_EXPORTED);
             } else {
-                appContext.registerReceiver(openUrlReceiver, filter);
+                appContext.registerReceiver(openUrlReceiver, filter, ipcPerm, null);
             }
-            Log.i(TAG, "registered ACTION_OPEN_URL receiver");
+            Log.i(TAG, "registered " + action + " receiver");
         } catch (Throwable t) {
             Log.w(TAG, "failed to register ACTION_OPEN_URL receiver: " + t.getMessage());
         }
