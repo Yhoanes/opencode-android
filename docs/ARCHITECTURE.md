@@ -1,4 +1,4 @@
-# OpenCode for Android — Architecture Specification (`v2.4.4-r1`)
+# OpenCode for Android — Architecture Specification (`v2.4.4-r2`)
 
 ## 1. Execution Model: Pure Bionic (`Zero PRoot`, `Zero Glibc`)
 

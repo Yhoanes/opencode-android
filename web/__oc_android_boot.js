@@ -106,6 +106,90 @@
   installBidiRtlStyles();
   seedInitialHostLocaleOnce();
 
+  // Touch Menu -> Modal Dialog Ghost-Click Shield (fixes Issue #2):
+  // Kobalte selects `[data-component="menu-v2-item"]` on `pointerup`, which unmounts the menu and
+  // synchronously mounts `[data-component="dialog-overlay"]` under the finger before Android WebView
+  // dispatches the trailing compatibility `click` for that same tap, immediately dismissing the dialog.
+  (function installMenuToDialogGhostClickShield() {
+    var lastMenuReleaseTs = 0;
+    var armedOverlays = typeof WeakSet === "function" ? new WeakSet() : null;
+    var MENU_ITEM_SEL =
+      '[data-component="menu-v2-item"], [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]';
+
+    function isMenuItemTarget(target) {
+      var el = target && target.nodeType === 1 ? target : target && target.parentElement;
+      return !!(el && typeof el.closest === "function" && el.closest(MENU_ITEM_SEL));
+    }
+
+    function getDirectOverlayTarget(target) {
+      var el = target && target.nodeType === 1 ? target : target && target.parentElement;
+      if (!el || typeof el.matches !== "function") return null;
+      return el.matches('[data-component="dialog-overlay"], [data-dialog-backdrop]') ? el : null;
+    }
+
+    document.addEventListener(
+      "pointerup",
+      function (ev) {
+        if (isMenuItemTarget(ev.target)) {
+          lastMenuReleaseTs = Date.now();
+        }
+      },
+      true
+    );
+
+    document.addEventListener(
+      "touchend",
+      function (ev) {
+        if (isMenuItemTarget(ev.target)) {
+          lastMenuReleaseTs = Date.now();
+        }
+      },
+      true
+    );
+
+    ["pointerdown", "touchstart"].forEach(function (downType) {
+      document.addEventListener(
+        downType,
+        function (ev) {
+          var overlay = getDirectOverlayTarget(ev.target);
+          if (!overlay) return;
+          if (Date.now() - lastMenuReleaseTs < 420) {
+            if (ev.cancelable) ev.preventDefault();
+            ev.stopPropagation();
+            if (typeof ev.stopImmediatePropagation === "function") ev.stopImmediatePropagation();
+            return;
+          }
+          if (armedOverlays) {
+            armedOverlays.add(overlay);
+          } else {
+            overlay.setAttribute("data-oc-backdrop-armed", "1");
+          }
+        },
+        true
+      );
+    });
+
+    ["mousedown", "mouseup", "click"].forEach(function (type) {
+      document.addEventListener(
+        type,
+        function (ev) {
+          var overlay = getDirectOverlayTarget(ev.target);
+          if (!overlay) return;
+          var isMenuGhostWindow = Date.now() - lastMenuReleaseTs < 450;
+          var sawPressOnOverlay = armedOverlays
+            ? armedOverlays.has(overlay)
+            : overlay.getAttribute("data-oc-backdrop-armed") === "1";
+          if (isMenuGhostWindow || !sawPressOnOverlay) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            if (typeof ev.stopImmediatePropagation === "function") ev.stopImmediatePropagation();
+          }
+        },
+        true
+      );
+    });
+  })();
+
   // Exact UTF-8 base64url decoder matching OpenCode's _assets/encode-*.js
   function decodeBase64Url(encoded) {
     try {
