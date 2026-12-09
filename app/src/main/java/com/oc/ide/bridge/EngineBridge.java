@@ -619,13 +619,7 @@ public final class EngineBridge {
             normalizeExtractedTree(targetDir, false, homePath);
         }
 
-        // Sync skills + rules into ~/.config/opencode/{skills,rules}
-        JSONArray syncedSkills = syncSkillsAndRules(safeName, targetDir);
-
-        // Convert mcp_config.json / .mcp.json -> ~/.config/opencode/opencode.json (mcp.servers)
-        JSONArray registeredServers = wireMcpConfigIntoOpenCode(safeName, targetDir, homePath);
-
-        // Persist plugin metadata in android-plugins.json
+        // Read existing plugin metadata (if updating in-place) to clean stale skills/servers and preserve enabled state
         File stateFile = getHubStateFile();
         JSONObject state = readJsonObject(stateFile);
         JSONObject plugins = state.optJSONObject("plugins");
@@ -633,8 +627,21 @@ public final class EngineBridge {
             plugins = new JSONObject();
             state.put("plugins", plugins);
         }
+        JSONObject prevMeta = plugins.optJSONObject(safeName);
+        boolean keepEnabled = prevMeta == null || prevMeta.optBoolean("enabled", true);
+        if (prevMeta != null) {
+            removeSkillsAndRules(safeName, prevMeta);
+        }
+
+        // Sync skills + rules into ~/.config/opencode/{skills,rules} (only when enabled)
+        JSONArray syncedSkills = keepEnabled ? syncSkillsAndRules(safeName, targetDir) : new JSONArray();
+
+        // Convert mcp_config.json / .mcp.json -> ~/.config/opencode/opencode.json (mcp.servers)
+        JSONArray registeredServers = wireMcpConfigIntoOpenCode(safeName, targetDir, homePath, keepEnabled, prevMeta);
+
+        // Persist plugin metadata in android-plugins.json
         JSONObject pMeta = new JSONObject();
-        pMeta.put("enabled", true);
+        pMeta.put("enabled", keepEnabled);
         pMeta.put("version", version);
         pMeta.put("servers", registeredServers);
         pMeta.put("skills", syncedSkills);
@@ -712,7 +719,8 @@ public final class EngineBridge {
         }
     }
 
-    private JSONArray wireMcpConfigIntoOpenCode(String safeName, File targetDir, String homePath) {
+    private JSONArray wireMcpConfigIntoOpenCode(String safeName, File targetDir, String homePath,
+                                                boolean keepEnabled, JSONObject prevMeta) {
         JSONArray names = new JSONArray();
         try {
             File ocCfgFile = new File(runtime.getOcConfigDir(), "opencode.json");
@@ -721,6 +729,18 @@ public final class EngineBridge {
                 ocCfg.put("$schema", "https://opencode.ai/config.json");
             }
             ensureSkillsPathInConfig(ocCfg, new File(runtime.getOcConfigDir(), "skills").getAbsolutePath());
+
+            JSONObject existingMcp = ocCfg.optJSONObject("mcp");
+            JSONObject existingServers = existingMcp != null ? existingMcp.optJSONObject("servers") : null;
+            if (existingServers != null && prevMeta != null && prevMeta.optJSONArray("servers") != null) {
+                JSONArray oldSrvs = prevMeta.optJSONArray("servers");
+                for (int i = 0; i < oldSrvs.length(); i++) {
+                    String oldName = oldSrvs.optString(i, "");
+                    if (!oldName.isEmpty()) {
+                        existingServers.remove(oldName);
+                    }
+                }
+            }
 
             File mcpFile = new File(targetDir, "mcp_config.json");
             if (!mcpFile.isFile()) {
@@ -805,7 +825,7 @@ public final class EngineBridge {
                     }
                     ocEntry.put("environment", envOut);
                 }
-                ocEntry.put("disabled", false);
+                ocEntry.put("disabled", !keepEnabled);
                 dstServers.put(serverName, ocEntry);
                 names.put(serverName);
             }

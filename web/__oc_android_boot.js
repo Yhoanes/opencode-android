@@ -422,13 +422,21 @@
     ];
   }
 
-  function isVersionAtLeast(candidate, baseline) {
+  function compareSemver(candidate, baseline) {
     var a = parseSemverParts(candidate);
     var b = parseSemverParts(baseline);
     for (var i = 0; i < 3; i++) {
-      if (a[i] !== b[i]) return a[i] > b[i];
+      if (a[i] !== b[i]) return a[i] > b[i] ? 1 : -1;
     }
-    return true;
+    return 0;
+  }
+
+  function isVersionAtLeast(candidate, baseline) {
+    return compareSemver(candidate, baseline) >= 0;
+  }
+
+  function isVersionStrictlyNewer(candidate, baseline) {
+    return compareSemver(candidate, baseline) > 0;
   }
 
   // 7. Native OpenCode Integrations (zero foreign floating buttons):
@@ -437,8 +445,12 @@
   //    (C) DirectoryPickerDialog (.directory-picker-actions -> Storage & Android File Manager)
   var REMOTE_CATALOG_URL =
     "https://raw.githubusercontent.com/Yhoanes/antigravity-android-plugins/main/catalog.json";
+  var REMOTE_CACHE_KEY = "__oc_plugins_remote_overlay_v1";
+  var REMOTE_REFRESH_TTL_MS = 5 * 60 * 1000;
   var catalogCache = null;
   var catalogFetching = false;
+  var remoteRefreshing = false;
+  var lastRemoteRefreshOkTs = 0;
   var busyPlugins = {};
   var pluginErrors = {};
   var currentSearchQuery = "";
@@ -493,9 +505,85 @@
     }
   }
 
+  function applyRemoteCustomizations(list, customizations) {
+    if (!Array.isArray(list) || !Array.isArray(customizations)) return false;
+    var changed = false;
+    var byName = {};
+    list.forEach(function (p) {
+      if (p && p.name) byName[p.name] = p;
+    });
+    customizations.forEach(function (c) {
+      if (!c || !c.id) return;
+      var slug = String(c.id).split("/").pop();
+      var url = (c.source && c.source.archive && c.source.archive.url) || c.archiveUrl;
+      if (!slug || !isAllowedPluginArchiveUrl(url)) return;
+      var existing = byName[slug];
+      if (!existing) {
+        var item = {
+          name: slug,
+          displayName: c.displayName || slug,
+          version: c.version || "1.0.0",
+          description: c.description || "",
+          descriptionEs: c.descriptionEs || c.description || "",
+          descriptionAr: c.descriptionAr || c.description || "",
+          archiveUrl: url
+        };
+        list.push(item);
+        byName[slug] = item;
+        changed = true;
+      } else {
+        var cmp = c.version ? compareSemver(c.version, existing.version) : 0;
+        if (cmp >= 0) {
+          if (existing.archiveUrl !== url) {
+            existing.archiveUrl = url;
+            changed = true;
+          }
+          if (c.version && existing.version !== c.version) {
+            existing.version = c.version;
+            changed = true;
+          }
+          if (cmp > 0) {
+            if (c.displayName && existing.displayName !== c.displayName) {
+              existing.displayName = c.displayName;
+              changed = true;
+            }
+            if (c.description && existing.description !== c.description) {
+              existing.description = c.description;
+              existing.descriptionEs = c.descriptionEs || c.description;
+              existing.descriptionAr = c.descriptionAr || c.description;
+              changed = true;
+            }
+          } else {
+            if (c.descriptionEs && existing.descriptionEs !== c.descriptionEs) {
+              existing.descriptionEs = c.descriptionEs;
+              changed = true;
+            }
+            if (c.descriptionAr && existing.descriptionAr !== c.descriptionAr) {
+              existing.descriptionAr = c.descriptionAr;
+              changed = true;
+            }
+          }
+        }
+      }
+    });
+    return changed;
+  }
+
+  function applyCachedRemoteOverlay(list) {
+    try {
+      var raw = localStorage.getItem(REMOTE_CACHE_KEY);
+      if (!raw) return;
+      var cached = JSON.parse(raw);
+      if (cached && Array.isArray(cached.customizations)) {
+        applyRemoteCustomizations(list, cached.customizations);
+      }
+    } catch (e) {}
+  }
+
   function loadCatalog(cb) {
     if (catalogCache) {
       cb(catalogCache);
+      refreshRemoteCatalogInBackground(catalogCache, false);
       return;
     }
     if (host && typeof host.getPluginsCatalogJson === "function") {
@@ -503,9 +591,10 @@
         var rawCat = host.getPluginsCatalogJson();
         var parsedCat = JSON.parse(rawCat || "{}");
         if (parsedCat && Array.isArray(parsedCat.plugins) && parsedCat.plugins.length > 0) {
+          applyCachedRemoteOverlay(parsedCat.plugins);
           catalogCache = parsedCat.plugins;
           cb(catalogCache);
-          refreshRemoteCatalogInBackground(catalogCache);
+          refreshRemoteCatalogInBackground(catalogCache, false);
           return;
         }
       } catch (e) {}
@@ -517,10 +606,11 @@
       .then(function (r) { return r.json(); })
       .then(function (localData) {
         var list = (localData && localData.plugins) || [];
+        applyCachedRemoteOverlay(list);
         catalogCache = list;
         catalogFetching = false;
         cb(list);
-        refreshRemoteCatalogInBackground(list);
+        refreshRemoteCatalogInBackground(list, false);
       })
       .catch(function () {
         catalogFetching = false;
@@ -536,43 +626,47 @@
     );
   }
 
-  var remoteRefreshed = false;
-  function refreshRemoteCatalogInBackground(list) {
-    if (remoteRefreshed) return;
-    remoteRefreshed = true;
-    fetch(REMOTE_CATALOG_URL, { cache: "no-store" })
-      .then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (remote) {
-        if (!remote || !remote.search || !Array.isArray(remote.search.customizations)) return;
-        var byName = {};
-        list.forEach(function (p) { byName[p.name] = p; });
-        remote.search.customizations.forEach(function (c) {
-          if (!c || !c.id) return;
-          var slug = String(c.id).split("/").pop();
-          var url = c.source && c.source.archive && c.source.archive.url;
-          if (!slug || !isAllowedPluginArchiveUrl(url)) return;
-          if (!byName[slug]) {
-            var item = {
-              name: slug,
-              displayName: c.displayName || slug,
-              version: c.version || "1.0.0",
-              description: c.description || "",
-              descriptionEs: c.description || "",
-              descriptionAr: c.descriptionAr || c.description || "",
-              archiveUrl: url
-            };
-            list.push(item);
-            byName[slug] = item;
-          } else if (!c.version || isVersionAtLeast(c.version, byName[slug].version)) {
-            byName[slug].archiveUrl = url;
-            if (c.version) byName[slug].version = c.version;
-          }
-        });
-        catalogCache = list;
-        renderPluginsCatalogIfMounted(true);
+  function refreshRemoteCatalogInBackground(list, force) {
+    if (!Array.isArray(list)) return;
+    if (remoteRefreshing) return;
+    var now = Date.now();
+    if (!force && lastRemoteRefreshOkTs > 0 && now - lastRemoteRefreshOkTs < REMOTE_REFRESH_TTL_MS) {
+      return;
+    }
+    remoteRefreshing = true;
+    var sep = REMOTE_CATALOG_URL.indexOf("?") === -1 ? "?" : "&";
+    var bustUrl = REMOTE_CATALOG_URL + sep + "_t=" + Math.floor(now / 60000);
+    fetch(bustUrl, { cache: "no-store" })
+      .then(function (r) {
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        return r.json();
       })
-      .catch(function () {});
+      .then(function (remote) {
+        remoteRefreshing = false;
+        if (!remote || !remote.search || !Array.isArray(remote.search.customizations)) return;
+        lastRemoteRefreshOkTs = Date.now();
+        try {
+          localStorage.setItem(
+            REMOTE_CACHE_KEY,
+            JSON.stringify({ ts: lastRemoteRefreshOkTs, customizations: remote.search.customizations })
+          );
+        } catch (e) {}
+        var changed = applyRemoteCustomizations(list, remote.search.customizations);
+        catalogCache = list;
+        if (changed) {
+          renderPluginsCatalogIfMounted(true);
+        }
+      })
+      .catch(function () {
+        remoteRefreshing = false;
+      });
   }
+
+  window.addEventListener("online", function () {
+    if (catalogCache) {
+      refreshRemoteCatalogInBackground(catalogCache, true);
+    }
+  });
 
   // Trigger OpenCode's in-memory /api/location/reload so MCP & Skills tabs refresh immediately over SSE
   function triggerOpenCodeHotReload() {
@@ -667,11 +761,11 @@
     return root;
   }
 
-  function handleInstallPlugin(p) {
+  function handleInstallPlugin(p, isUpdate) {
     if (!host || !bridgeToken || typeof host.installMarketplacePluginAsync !== "function" || busyPlugins[p.name]) {
       return;
     }
-    busyPlugins[p.name] = "installing";
+    busyPlugins[p.name] = isUpdate ? "updating" : "installing";
     delete pluginErrors[p.name];
     renderPluginsCatalogIfMounted(true);
 
@@ -681,7 +775,9 @@
       if (!res || !res.ok) {
         pluginErrors[p.name] =
           (res && res.error) ||
-          tr("Error al instalar el plugin", "Plugin installation failed", "فشل تثبيت الإضافة");
+          (isUpdate
+            ? tr("Error al actualizar el plugin", "Plugin update failed", "فشل تحديث الإضافة")
+            : tr("Error al instalar el plugin", "Plugin installation failed", "فشل تثبيت الإضافة"));
       } else {
         triggerOpenCodeHotReload();
       }
@@ -861,7 +957,10 @@
         var isEnabled = isInstalled ? st.enabled !== false : false;
         var busyState = busyPlugins[p.name];
         var errText = pluginErrors[p.name];
-        var ver = (st && st.version) || p.version || "1.0.0";
+        var installedVer = (st && st.version) || "";
+        var catalogVer = p.version || "1.0.0";
+        var hasUpdate = isInstalled && installedVer && isVersionStrictlyNewer(catalogVer, installedVer);
+        var ver = isInstalled ? (installedVer || catalogVer) : catalogVer;
         var desc =
           lang === "ar"
             ? (p.descriptionAr || p.description || "")
@@ -896,7 +995,13 @@
         var verEl = document.createElement("span");
         verEl.setAttribute("dir", "ltr");
         verEl.className = "text-11-regular text-v2-text-text-muted shrink-0";
-        verEl.textContent = "v" + ver;
+        if (hasUpdate) {
+          verEl.textContent = "v" + installedVer + " \u2192 v" + catalogVer;
+          verEl.style.color = "var(--v2-text-text-interactive-base, #3b82f6)";
+          verEl.style.fontWeight = "600";
+        } else {
+          verEl.textContent = "v" + ver;
+        }
         titleLine.appendChild(verEl);
 
         textCol.appendChild(titleLine);
@@ -934,10 +1039,20 @@
             : tr("Instalar", "Install", "تثبيت");
           trailing.appendChild(
             createNativeButton(instLabel, "submit", "small", !!busyState, function () {
-              handleInstallPlugin(p);
+              handleInstallPlugin(p, false);
             })
           );
         } else {
+          if (hasUpdate || busyState === "updating") {
+            var updLabel = busyState === "updating"
+              ? tr("Actualizando…", "Updating…", "جارٍ التحديث…")
+              : tr("Actualizar", "Update", "تحديث");
+            trailing.appendChild(
+              createNativeButton(updLabel, "submit", "small", !!busyState, function () {
+                handleInstallPlugin(p, true);
+              })
+            );
+          }
           var uninstLabel = busyState === "removing"
             ? tr("Quitando…", "Removing…", "جارٍ الإزالة…")
             : tr("Desinstalar", "Uninstall", "إزالة");

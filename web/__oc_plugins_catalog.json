@@ -120,11 +120,11 @@
     {
       "name": "github",
       "displayName": "GitHub",
-      "version": "2.1.1",
+      "version": "2.1.1-android",
       "description": "91 native ARM64 GitHub MCP tools (repos, PRs, code review, issues, Actions CI/CD logs, code search & security) + Bionic Git/GH OAuth bridge — 100% local on Android without Docker.",
       "descriptionEs": "91 herramientas MCP nativas ARM64 de GitHub (repositorios, PRs, revision de codigo, issues, logs de Actions CI/CD, busqueda y seguridad) + puente OAuth para Git/GH en Android sin Docker.",
       "descriptionAr": "91 أداة MCP أصلية لمعمارية ARM64 لمنصة GitHub (المستودعات، طلبات السحب PR، مراجعة الكود، المشكلات وسجلات Actions) مع ربط OAuth محلي بدون Docker.",
-      "archiveUrl": "https://raw.githubusercontent.com/Yhoanes/antigravity-android-plugins/main/plugins/github/github.zip"
+      "archiveUrl": "https://raw.githubusercontent.com/Yhoanes/antigravity-android-plugins/main/plugins/github/github.zip?v=2.1.1"
     },
     {
       "name": "agy-adb-bridge",
@@ -137,30 +137,30 @@
     },
     {
       "name": "chrome-devtools-plugin",
-      "displayName": "Chrome DevTools MCP",
-      "version": "1.10.4",
-      "description": "Native Android ARM64 headless Chromium automation, DOM/network inspection, screenshots, and Core Web Vitals debugging via Chrome DevTools Protocol.",
-      "descriptionEs": "Automatizacion nativa de Chromium headless en Android ARM64, inspeccion de DOM y red, capturas de pantalla y depuracion Web Vitals mediante Chrome DevTools Protocol.",
-      "descriptionAr": "أتمتة متصفح Chromium بدون واجهة على أندرويد ARM64 وفحص DOM والشبكة ولقطات الشاشة عبر بروتوكول Chrome DevTools.",
-      "archiveUrl": "https://raw.githubusercontent.com/Yhoanes/antigravity-android-plugins/main/plugins/chrome-devtools-plugin/chrome-devtools-plugin.zip"
+      "displayName": "Chrome DevTools",
+      "version": "2.0.0-android",
+      "description": "Android ARM64 Chromium automation, DOM/network/LCP debugging, and a built-in interactive Live Browser MCP App panel (shared 127.0.0.1:9222 CDP session with real-time view, LAN/localhost access & touch/keyboard takeover).",
+      "descriptionEs": "Automatizacion de Chromium en Android ARM64, depuracion de DOM/red/LCP y panel interactivo Live Browser MCP App integrado (sesion CDP 127.0.0.1:9222 en tiempo real, acceso LAN/localhost y control tactil/teclado).",
+      "descriptionAr": "أتمتة متصفح Chromium على أندرويد ARM64 وفحص DOM والشبكة وLCP مع لوحة متصفح حي تفاعلية مدمجة (جلسة CDP مشتركة بعرض فوري وتحكم باللمس ولوحة المفاتيح).",
+      "archiveUrl": "https://raw.githubusercontent.com/Yhoanes/antigravity-android-plugins/main/plugins/chrome-devtools-plugin/chrome-devtools-plugin.zip?v=2.0.0"
     },
     {
       "name": "android-cli-plugin",
       "displayName": "Android CLI & SDK Skills",
-      "version": "1.0.16",
-      "description": "On-device Android CLI bridge, Shizuku rish helpers, and official Android architecture skills adapted for ARM64.",
-      "descriptionEs": "Puente Android CLI en el dispositivo, utilidades Shizuku rish y habilidades oficiales de arquitectura Android adaptadas a ARM64.",
-      "descriptionAr": "جسر Android CLI على الجهاز مع أدوات Shizuku rish ومهارات تطوير معمارية أندرويد الرسمية المكيّفة لمعمارية ARM64.",
-      "archiveUrl": "https://raw.githubusercontent.com/Yhoanes/antigravity-android-plugins/main/plugins/android-cli-plugin/android-cli-plugin.zip"
+      "version": "1.0.16625373-android",
+      "description": "On-device Android CLI (`android` bridge + Shizuku `rish`), official skills & Android Knowledge Base adapted for ARM64.",
+      "descriptionEs": "Puente Android CLI en el dispositivo (`android` + Shizuku `rish`), habilidades oficiales y base de conocimiento Android adaptadas a ARM64.",
+      "descriptionAr": "جسر Android CLI على الجهاز مع أدوات Shizuku rish ومهارات وقاعدة معرفة تطوير أندرويد الرسمية المكيّفة لمعمارية ARM64.",
+      "archiveUrl": "https://raw.githubusercontent.com/Yhoanes/antigravity-android-plugins/main/plugins/android-cli-plugin/android-cli-plugin.zip?v=1.0.16625373"
     },
     {
       "name": "science",
       "displayName": "Science & Research Skills",
-      "version": "1.3.2",
+      "version": "1.3.2-android",
       "description": "Curated collection of structured agent skills for scientific computing, data analysis, and research workflows.",
       "descriptionEs": "Coleccion estructurada de habilidades para computacion cientifica, analisis de datos y flujos de investigacion.",
       "descriptionAr": "مجموعة منظّمة من مهارات الوكلاء للحوسبة العلمية وتحليل البيانات وسير عمل البحث العلمي.",
-      "archiveUrl": "https://raw.githubusercontent.com/Yhoanes/antigravity-android-plugins/main/plugins/science/science.zip"
+      "archiveUrl": "https://raw.githubusercontent.com/Yhoanes/antigravity-android-plugins/main/plugins/science/science.zip?v=1.3.2"
     }
   ]
 }
