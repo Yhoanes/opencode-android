@@ -55,7 +55,7 @@ public final class WebSettingsFactory {
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             try {
-                settings.setOffscreenPreRaster(true);
+                settings.setOffscreenPreRaster(false);
             } catch (Exception e) {
                 Log.w(TAG, "setOffscreenPreRaster failed", e);
             }

@@ -72,9 +72,14 @@ public class MainActivity extends Activity
     private FrameLayout rootLayout;
 
     private boolean appLoaded = false;
+    private volatile boolean uiReadySignaled = false;
+    private boolean activityResumed = false;
+    private boolean startupStoragePermissionsChecked = false;
+    private boolean cpuFallbackAttempted = false;
     private int loadedGeneration = -1;
     private int mainFrameRetryCount = 0;
     private static final int MAX_MAIN_FRAME_RETRIES = 4;
+    private static final long IDLE_POLL_INTERVAL_MS = 2500;
     private long splashDeadline;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -87,7 +92,10 @@ public class MainActivity extends Activity
         @Override
         public void run() {
             watchCore();
-            handler.postDelayed(this, POLL_INTERVAL_MS);
+            long nextDelay = (appLoaded && uiReadySignaled && CoreRuntimeState.lastError == null)
+                    ? IDLE_POLL_INTERVAL_MS
+                    : POLL_INTERVAL_MS;
+            handler.postDelayed(this, nextDelay);
         }
     };
 
@@ -105,21 +113,54 @@ public class MainActivity extends Activity
             int generation = CoreRuntimeState.readyGeneration;
             if (!appLoaded || (loadedGeneration > 0 && generation != loadedGeneration)) {
                 appLoaded = true;
+                uiReadySignaled = false;
                 loadedGeneration = generation;
                 splash.clearFatal();
                 if (generation > 1) {
                     splash.showLoading();
                 }
-                webViewHost.loadApp();
+                if (cpuFallbackAttempted) {
+                    webViewHost.loadAppCpuFallback();
+                } else {
+                    webViewHost.loadApp();
+                }
                 handler.postDelayed(new Runnable() {
                     @Override
                     public void run() {
-                        if (appLoaded && !splash.isFatalShown() && mainFrameRetryCount == 0) {
-                            Log.w(TAG, "watchdog: auto-dismissing splash after timeout");
-                            dismissSplash();
+                        if (!appLoaded || splash.isFatalShown() || mainFrameRetryCount != 0 || uiReadySignaled) {
+                            return;
                         }
+                        if (!activityResumed) {
+                            handler.postDelayed(this, 4000);
+                            return;
+                        }
+                        if (!cpuFallbackAttempted && webViewHost != null) {
+                            cpuFallbackAttempted = true;
+                            Log.w(TAG, "watchdog: first frame did not present in 12s; retrying with CPU fallback");
+                            try {
+                                webViewHost.getWebView().stopLoading();
+                            } catch (Throwable ignored) {
+                            }
+                            webViewHost.loadAppCpuFallback();
+                            handler.postDelayed(new Runnable() {
+                                @Override
+                                public void run() {
+                                    if (appLoaded && !splash.isFatalShown() && !uiReadySignaled) {
+                                        if (!activityResumed) {
+                                            handler.postDelayed(this, 3000);
+                                            return;
+                                        }
+                                        Log.w(TAG, "watchdog: auto-dismissing splash after CPU fallback timeout");
+                                        dismissSplash();
+                                    }
+                                }
+                            }, 8000);
+                            return;
+                        }
+                        Log.w(TAG, "watchdog: auto-dismissing splash after timeout");
+                        dismissSplash();
                     }
-                }, 10000);
+                }, 12000);
             }
             return;
         }
@@ -136,6 +177,7 @@ public class MainActivity extends Activity
         activeActivity = this;
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+        applyHighRefreshRate();
 
         themeManager = new ThemeManager(this);
         themeManager.applyToActivity(this);
@@ -164,7 +206,6 @@ public class MainActivity extends Activity
         splash.installExitAnimation(this);
 
         splashDeadline = System.currentTimeMillis() + SPLASH_TIMEOUT_MS;
-        requestStoragePermissions();
         startCoreService();
 
         handler.postDelayed(pollServer, 30);
@@ -189,6 +230,8 @@ public class MainActivity extends Activity
     private void retryCore() {
         splash.clearFatal();
         appLoaded = false;
+        uiReadySignaled = false;
+        cpuFallbackAttempted = false;
         loadedGeneration = -1;
         mainFrameRetryCount = 0;
         splashDeadline = System.currentTimeMillis() + SPLASH_TIMEOUT_MS;
@@ -223,7 +266,8 @@ public class MainActivity extends Activity
                         String bootJs = com.oc.ide.util.IoUtil.readAll(fis, "UTF-8");
                         String facadeInit = com.oc.ide.ui.webview.LocalAssetServer.buildBridgeFacadeInitJs(
                                 androidBridge.getBridgeAuthToken(), androidBridge.getRawInterfaceName());
-                        String fallbackInit = facadeInit + "\nif(!window.__OC_ANDROID_BOOTED__){\n"
+                        String fallbackInit = "if(!window.__OC_ANDROID_BOOTED__){\n"
+                                + facadeInit + "\n"
                                 + bootJs + "\n}";
                         wv.evaluateJavascript(fallbackInit, null);
                     }
@@ -271,7 +315,20 @@ public class MainActivity extends Activity
         }
     }
 
-    /** Idempotent; called by AndroidBridge.onUiReady() on the main thread. */
+    /** Called by UiBridge.onUiReady() on the main thread when Frame 1 presents. */
+    public void onJsUiReady() {
+        uiReadySignaled = true;
+        dismissSplash();
+        if (!startupStoragePermissionsChecked) {
+            startupStoragePermissionsChecked = true;
+            handler.postDelayed(() -> {
+                requestStoragePermissions();
+                handler.postDelayed(this::requestStartupRuntimePermissionsIfNeeded, 500);
+            }, 450);
+        }
+    }
+
+    /** Idempotent; fades out and unloads the startup splash overlay. */
     public void dismissSplash() {
         Log.i(TAG, "dismissSplash: fading out splashView (280ms)");
         splash.dismiss();
@@ -344,17 +401,21 @@ public class MainActivity extends Activity
     @Override
     protected void onPause() {
         super.onPause();
-        if (webViewHost != null) {
-            AppLifecycle.pauseTimers(webViewHost.getWebView());
-        }
+        activityResumed = false;
+        // Do NOT call pauseTimers() in onPause(): system permission dialogs, MIUI battery popups,
+        // and split-screen/floating windows pause the Activity while keeping the WebView alive.
+        // Timers are paused in onStop() only after initial UI boot completes.
     }
 
     @Override
     protected void onStop() {
         super.onStop();
+        activityResumed = false;
+        handler.removeCallbacks(pollServer);
+        com.oc.ide.core.WakeLockHolder.onUiBackgrounded();
         com.oc.ide.theme.LauncherIconSwitcher.onAppBackgrounded(this);
-        if (webViewHost != null) {
-            AppLifecycle.pauseTimers(webViewHost.getWebView());
+        if (webViewHost != null && uiReadySignaled) {
+            AppLifecycle.onBackground(webViewHost.getWebView());
         }
     }
 
@@ -362,13 +423,20 @@ public class MainActivity extends Activity
     protected void onResume() {
         super.onResume();
         activeActivity = this;
+        activityResumed = true;
+        com.oc.ide.core.WakeLockHolder.onUiForegrounded();
+        handler.removeCallbacks(pollServer);
+        handler.post(pollServer);
+        applyHighRefreshRate();
         if (webViewHost != null) {
             AppLifecycle.resume(webViewHost.getWebView());
             com.oc.ide.update.AppUpdateManager.getInstance(this)
                     .onActivityResumed(this, webViewHost.getWebView());
         }
         refreshTheme();
-        handler.postDelayed(this::requestStartupRuntimePermissionsIfNeeded, 700);
+        if (uiReadySignaled) {
+            handler.postDelayed(this::requestStartupRuntimePermissionsIfNeeded, 700);
+        }
     }
 
     private void requestStartupRuntimePermissionsIfNeeded() {
@@ -398,13 +466,48 @@ public class MainActivity extends Activity
         }
     }
 
+    private void applyHighRefreshRate() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            return;
+        }
+        try {
+            Window win = getWindow();
+            if (win == null) {
+                return;
+            }
+            android.view.Display display = getWindowManager().getDefaultDisplay();
+            if (display == null) {
+                return;
+            }
+            android.view.Display.Mode current = display.getMode();
+            android.view.Display.Mode[] modes = display.getSupportedModes();
+            if (current == null || modes == null || modes.length == 0) {
+                return;
+            }
+            android.view.Display.Mode best = current;
+            for (android.view.Display.Mode m : modes) {
+                if (m != null
+                        && m.getPhysicalWidth() == current.getPhysicalWidth()
+                        && m.getPhysicalHeight() == current.getPhysicalHeight()
+                        && m.getRefreshRate() > best.getRefreshRate()) {
+                    best = m;
+                }
+            }
+            WindowManager.LayoutParams lp = win.getAttributes();
+            if (lp != null && lp.preferredDisplayModeId != best.getModeId()) {
+                lp.preferredDisplayModeId = best.getModeId();
+                lp.preferredRefreshRate = best.getRefreshRate();
+                win.setAttributes(lp);
+                Log.i(TAG, "Requested high refresh rate display mode id=" + best.getModeId()
+                        + " (" + best.getRefreshRate() + " Hz)");
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "applyHighRefreshRate notice: " + t.getMessage());
+        }
+    }
+
     private void refreshTheme() {
         ThemeRefresher.refresh(this, themeManager, rootLayout, splash, webViewHost);
-        if (webViewHost != null && webViewHost.getWebView() != null) {
-            String resolved = themeManager != null ? themeManager.getTheme() : "light";
-            webViewHost.getWebView().evaluateJavascript(
-                    "window.__AG_RESOLVED_THEME__='" + resolved + "'; window.__agOnSystemThemeChanged && window.__agOnSystemThemeChanged();", null);
-        }
     }
 
     @Override

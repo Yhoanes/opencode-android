@@ -137,7 +137,7 @@ public final class LocalAssetServer {
             return null;
         }
 
-        // 3. Pass all static bundles, API, auth, SSE, and PTY endpoints directly to Bun server
+        // 3. Pass all static bundles, Wasm/Psychoscript modules, fonts, i18n, API, auth, SSE, and PTY endpoints directly to Bun server
         if (path.startsWith("/_assets/") || path.startsWith("/assets/")
                 || path.startsWith("/api/") || path.startsWith("/auth/")
                 || path.startsWith("/event") || path.startsWith("/global/")
@@ -145,8 +145,17 @@ public final class LocalAssetServer {
                 || path.startsWith("/pty") || path.startsWith("/mcp")
                 || path.startsWith("/provider") || path.startsWith("/config")
                 || path.startsWith("/file") || path.startsWith("/find")
-                || path.startsWith("/icons/") || path.endsWith(".js")
-                || path.endsWith(".css") || path.endsWith(".woff2")
+                || path.startsWith("/icons/") || path.startsWith("/fonts/")
+                || path.startsWith("/i18n/") || path.startsWith("/snippets/")
+                || path.startsWith("/plugins/") || path.startsWith("/math/")
+                || path.startsWith("/spell/") || path.startsWith("/sounds/")
+                || path.endsWith(".js") || path.endsWith(".mjs")
+                || path.endsWith(".wasm") || path.endsWith(".psbcpack")
+                || path.endsWith(".deflate") || path.endsWith(".body")
+                || path.endsWith(".json") || path.endsWith(".txt")
+                || path.endsWith(".md") || path.endsWith(".css")
+                || path.endsWith(".woff2") || path.endsWith(".woff")
+                || path.endsWith(".ttf") || path.endsWith(".otf")
                 || path.endsWith(".svg") || path.endsWith(".png")
                 || path.endsWith(".ico") || path.endsWith(".webmanifest")) {
             return null;
@@ -363,10 +372,12 @@ public final class LocalAssetServer {
         conn.setRequestProperty("Accept", accept);
         String token = CoreRuntimeState.sessionToken;
         String csrf = CoreRuntimeState.csrfToken;
+        String authSecret = (token != null && !token.isEmpty()) ? token : csrf;
+        if (authSecret != null && !authSecret.isEmpty()) {
+            conn.setRequestProperty("Authorization", CoreReadyProbe.basicAuthHeader(authSecret));
+        }
         if (token != null && !token.isEmpty()) {
             conn.setRequestProperty("Cookie", "opencode_session_" + port + "=" + token);
-        } else if (csrf != null && !csrf.isEmpty()) {
-            conn.setRequestProperty("Authorization", CoreReadyProbe.basicAuthHeader(csrf));
         }
         return conn;
     }
@@ -381,6 +392,32 @@ public final class LocalAssetServer {
         return "(function(){"
                 + "window.__OC_HOST_THEME__=" + JSONObject.quote(hostThemeHint) + ";"
                 + "window.__OC_HOST_LOCALE__=" + JSONObject.quote(hostLocaleHint) + ";"
+                + "window.RUNE_REDUCE_TRANSPARENCY='1';"
+                + "try{"
+                + "var _rs=JSON.parse(localStorage.getItem('opencode.global.dat:rune.settings')||'{}');"
+                + "var _useGpu=(_rs&&_rs.renderer==='gpu');"
+                + "if(!_useGpu){"
+                + "window.RUNE_CPU_FIRST='only';"
+                + "var _odpr=window.devicePixelRatio||1;"
+                + "if(_odpr>1.4){"
+                + "try{delete ResizeObserverEntry.prototype.devicePixelContentBoxSize;}catch(e1){"
+                + "try{Object.defineProperty(ResizeObserverEntry.prototype,'devicePixelContentBoxSize',{get:function(){return undefined;},configurable:true});}catch(e2){}"
+                + "}"
+                + "Object.defineProperty(window,'devicePixelRatio',{get:function(){return 1.4;},configurable:true});"
+                + "}"
+                + "var _ogc=HTMLCanvasElement.prototype.getContext;"
+                + "if(typeof _ogc==='function'&&!_ogc.__ocOpaque){"
+                + "var _ocGc=function(t,o){"
+                + "if(t==='2d'&&(this.hasAttribute('data-rune-canvas')||this.hasAttribute('data-rune-cpu')||this.isConnected)){"
+                + "o=(o&&typeof o==='object')?Object.assign({},o,{alpha:false}):{alpha:false};"
+                + "}"
+                + "return _ogc.call(this,t,o);"
+                + "};"
+                + "_ocGc.__ocOpaque=true;"
+                + "HTMLCanvasElement.prototype.getContext=_ocGc;"
+                + "}"
+                + "}"
+                + "}catch(e){window.RUNE_CPU_FIRST='only';}"
                 + tokenInit
                 + "try{"
                 + "if(navigator.serviceWorker){"
@@ -412,10 +449,41 @@ public final class LocalAssetServer {
                 + "})();";
     }
 
+    private static String injectIntoHtmlHeadSafely(String html, String bootTag) {
+        String lower = html.toLowerCase(java.util.Locale.ROOT);
+        int headIdx = lower.indexOf("<head>");
+        if (headIdx >= 0) {
+            return html.substring(0, headIdx + 6) + bootTag + html.substring(headIdx + 6);
+        }
+        int headOpen = lower.indexOf("<head ");
+        if (headOpen >= 0) {
+            int close = html.indexOf('>', headOpen);
+            if (close >= 0) {
+                return html.substring(0, close + 1) + bootTag + html.substring(close + 1);
+            }
+        }
+        int metaCharset = lower.indexOf("<meta charset=");
+        if (metaCharset >= 0) {
+            int close = html.indexOf('>', metaCharset);
+            if (close >= 0) {
+                return html.substring(0, close + 1) + bootTag + html.substring(close + 1);
+            }
+        }
+        int htmlOpen = lower.indexOf("<html");
+        if (htmlOpen >= 0) {
+            int close = html.indexOf('>', htmlOpen);
+            if (close >= 0) {
+                return html.substring(0, close + 1) + bootTag + html.substring(close + 1);
+            }
+        }
+        return html + bootTag;
+    }
+
     private WebResourceResponse fetchAndInjectIndexHtml(Uri uri, int port, String bridgeAuthToken, String rawBindingName) {
         HttpURLConnection conn = null;
         try {
-            conn = openAuthenticatedLoopbackGet(uri.toString(), port, "text/html,application/xhtml+xml");
+            String cleanUrl = uri.buildUpon().fragment(null).build().toString();
+            conn = openAuthenticatedLoopbackGet(cleanUrl, port, "text/html,application/xhtml+xml");
             int status = conn.getResponseCode();
             String contentType = conn.getContentType();
             if (status != 200 || contentType == null || !contentType.toLowerCase().contains("text/html")) {
@@ -428,12 +496,7 @@ public final class LocalAssetServer {
             String bootTag = "\n    <script>"
                     + buildBridgeFacadeInitJs(bridgeAuthToken, rawBindingName)
                     + "</script>\n    <script src=\"/__oc_android_boot.js\"></script>\n";
-            int headIdx = html.indexOf("<head>");
-            if (headIdx >= 0) {
-                html = html.substring(0, headIdx + 6) + bootTag + html.substring(headIdx + 6);
-            } else {
-                html = bootTag + html;
-            }
+            html = injectIntoHtmlHeadSafely(html, bootTag);
 
             byte[] bytes = html.getBytes(StandardCharsets.UTF_8);
             Map<String, String> headers = new HashMap<>();

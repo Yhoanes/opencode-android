@@ -6,12 +6,14 @@
 log "[1/11] stage Pure Bionic ARM64 OpenCode core"
 if [ -f "$CORE_SRC" ]; then
     cp -f "$CORE_SRC" "$STAGED_CORE"
-elif [ -f "${CORE_SRC}.tar.gz" ]; then
-    log "  unpacking compressed core archive: ${CORE_SRC}.tar.gz"
-    python3 - "${CORE_SRC}.tar.gz" "$STAGED_CORE" <<'PY'
+elif [ -f "${CORE_SRC}.tar.xz" ] || [ -f "${CORE_SRC}.tar.gz" ]; then
+    CORE_ARCHIVE="${CORE_SRC}.tar.xz"
+    [ -f "$CORE_ARCHIVE" ] || CORE_ARCHIVE="${CORE_SRC}.tar.gz"
+    log "  unpacking compressed core archive: ${CORE_ARCHIVE}"
+    python3 - "$CORE_ARCHIVE" "$STAGED_CORE" <<'PY'
 import os, shutil, sys, tarfile
 archive_path, out_path = sys.argv[1], sys.argv[2]
-with tarfile.open(archive_path, "r:gz") as tar:
+with tarfile.open(archive_path, "r:*") as tar:
     member = None
     for m in tar.getmembers():
         if m.isfile() and os.path.basename(m.name) == "opencode":

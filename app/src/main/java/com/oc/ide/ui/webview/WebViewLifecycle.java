@@ -21,7 +21,6 @@ public final class WebViewLifecycle {
             webView.evaluateJavascript(
                     "(function(){ try {"
                             + "window.dispatchEvent(new CustomEvent('oc:host-resume'));"
-                            + "window.dispatchEvent(new CustomEvent('agy:host-resume'));"
                             + "} catch(e){} })();",
                     null);
         } catch (Exception e) {
@@ -29,12 +28,12 @@ public final class WebViewLifecycle {
         }
     }
 
-    public static void resumeTimers(WebView webView) {
+    public static void pauseView(WebView webView) {
         if (webView == null) {
             return;
         }
         try {
-            webView.resumeTimers();
+            webView.onPause();
         } catch (Exception ignored) {
         }
     }

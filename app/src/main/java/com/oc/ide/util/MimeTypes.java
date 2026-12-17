@@ -20,6 +20,7 @@ public final class MimeTypes {
         }
         String lower = name.toLowerCase();
         if (lower.endsWith(".js") || lower.endsWith(".mjs")) return "application/javascript";
+        if (lower.endsWith(".wasm")) return "application/wasm";
         if (lower.endsWith(".css")) return "text/css";
         if (lower.endsWith(".html") || lower.endsWith(".htm")) return "text/html";
         if (lower.endsWith(".json")) return "application/json";
@@ -34,6 +35,7 @@ public final class MimeTypes {
         if (lower.endsWith(".woff2")) return "font/woff2";
         if (lower.endsWith(".woff")) return "font/woff";
         if (lower.endsWith(".ttf")) return "font/ttf";
+        if (lower.endsWith(".otf")) return "font/otf";
         return "application/octet-stream";
     }
 }

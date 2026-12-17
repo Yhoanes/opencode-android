@@ -7,6 +7,7 @@
 *.png binary
 *.so binary
 *.tar binary
+*.xz binary
 *.zip binary
 core/tools/opencode-pty binary
 env/overlay/bin/agy-box binary

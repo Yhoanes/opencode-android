@@ -22,8 +22,10 @@ public final class WebViewFactory {
         view.setFocusable(true);
         view.setFocusableInTouchMode(true);
         view.requestFocus(View.FOCUS_DOWN);
-        // Hardware layer: hand compositing to the GPU (manifest enables HW accel).
-        view.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        // Direct window-accelerated rendering (manifest enables hardwareAccelerated="true").
+        // Never use LAYER_TYPE_HARDWARE permanently on a fullscreen scrolling WebView, as it forces
+        // an extra full-resolution offscreen FBO copy on RenderThread every frame.
+        view.setLayerType(View.LAYER_TYPE_NONE, null);
         view.addJavascriptInterface(bridge, bridge.getRawInterfaceName());
         // Android WebView needs an explicit focus grant for the soft keyboard to show.
         view.setOnTouchListener(new View.OnTouchListener() {

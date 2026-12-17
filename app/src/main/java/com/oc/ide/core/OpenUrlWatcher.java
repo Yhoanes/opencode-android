@@ -97,6 +97,7 @@ public final class OpenUrlWatcher {
         } catch (Throwable t) {
             Log.w(TAG, "failed to register ACTION_OPEN_URL receiver: " + t.getMessage());
         }
+        boolean observerStarted = false;
         try {
             final int mask = FileObserver.CLOSE_WRITE | FileObserver.MODIFY
                     | FileObserver.MOVED_TO | FileObserver.CREATE;
@@ -111,21 +112,25 @@ public final class OpenUrlWatcher {
                 }
             };
             queueObserver.startWatching();
+            observerStarted = true;
         } catch (Throwable t) {
             Log.w(TAG, "FileObserver setup notice: " + t.getMessage());
         }
-        try {
-            queuePoller = Executors.newSingleThreadScheduledExecutor(r -> {
-                Thread t = new Thread(r, "OpenUrlQueueWatcher");
-                t.setDaemon(true);
-                return t;
-            });
-            queuePoller.scheduleWithFixedDelay(() -> {
-                drainQueueFile();
-                drainNotifyQueueFile();
-            }, 600, 600, TimeUnit.MILLISECONDS);
-        } catch (Throwable t) {
-            Log.w(TAG, "queuePoller setup notice: " + t.getMessage());
+        // Only spawn a fallback polling thread if kernel inotify (FileObserver) could not start.
+        if (!observerStarted) {
+            try {
+                queuePoller = Executors.newSingleThreadScheduledExecutor(r -> {
+                    Thread t = new Thread(r, "OpenUrlQueueWatcher");
+                    t.setDaemon(true);
+                    return t;
+                });
+                queuePoller.scheduleWithFixedDelay(() -> {
+                    drainQueueFile();
+                    drainNotifyQueueFile();
+                }, 1500, 1500, TimeUnit.MILLISECONDS);
+            } catch (Throwable t) {
+                Log.w(TAG, "queuePoller setup notice: " + t.getMessage());
+            }
         }
     }
 

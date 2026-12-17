@@ -45,7 +45,7 @@ def main(argv):
     pkg = env.get("PKG", "com.oc.ide")
     port = env.get("PORT", "45167")
     port_dev = env.get("PORT_DEV", "45168")
-    core_version = env.get("CORE_VERSION", "2.4.2")
+    core_version = env.get("CORE_VERSION", "2.6.1")
     oauth_scheme = env.get("OAUTH_SCHEME", "opencode")
     app_name = env.get("APP_NAME", "OpenCode")
     min_api = env.get("MIN_API", "28")

@@ -239,7 +239,6 @@ public final class AppUpdateManager {
                     wv.evaluateJavascript(
                             "(function(s){"
                                     + "if(window.__ocOnUpdaterStateChanged)window.__ocOnUpdaterStateChanged(s);"
-                                    + "if(window.__agOnUpdaterStateChanged)window.__agOnUpdaterStateChanged(s);"
                                     + "})(" + json + ");",
                             null);
                 } catch (Throwable ignored) {

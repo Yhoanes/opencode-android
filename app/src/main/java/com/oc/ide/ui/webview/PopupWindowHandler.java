@@ -12,7 +12,7 @@ import com.oc.ide.oauth.OAuthManager;
 import com.oc.ide.util.LoopbackHost;
 
 /**
- * Handles {@code window.open}: core-origin popups (e.g. OpenCode v2.4.4 pop-out Settings)
+ * Handles {@code window.open}: core-origin popups (e.g. OpenCode v2.6 pop-out views)
  * navigate inside the authenticated parent WebView, while external URLs are opened in
  * Chrome Custom Tabs / system browser for OAuth.
  */

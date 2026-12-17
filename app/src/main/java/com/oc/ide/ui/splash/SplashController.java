@@ -11,7 +11,8 @@ import com.oc.ide.theme.ThemeManager;
 
 /**
  * Owns the 3-dot splash WebView: shows the loading animation, transient
- * restart status, and fail-closed errors; dismisses it when the UI paints.
+ * restart status, and fail-closed errors; destroys & detaches the secondary
+ * WebView once the main UI paints so zero extra AwContents stays in RAM.
  */
 public final class SplashController {
 
@@ -20,12 +21,13 @@ public final class SplashController {
     public static final int MODE_ERROR = 2;
 
     private final Context context;
-    private final WebView view;
     private final ThemeManager theme;
     private final FrameLayout root;
+    private WebView view;
 
     private SplashRetryListener retryListener;
     private boolean dismissed = false;
+    private boolean blanked = false;
     private boolean fatalShown = false;
     private int mode = MODE_LOADING;
 
@@ -33,15 +35,33 @@ public final class SplashController {
         this.context = context;
         this.theme = theme;
         this.root = root;
-        this.view = new WebView(context);
-        this.view.setBackgroundColor(Color.TRANSPARENT);
-        android.webkit.WebSettings settings = this.view.getSettings();
+        this.view = createSplashWebView();
+    }
+
+    private WebView createSplashWebView() {
+        WebView wv = new WebView(context);
+        wv.setBackgroundColor(Color.TRANSPARENT);
+        android.webkit.WebSettings settings = wv.getSettings();
         settings.setJavaScriptEnabled(true);
-        settings.setDomStorageEnabled(true);
+        settings.setDomStorageEnabled(false);
+        return wv;
+    }
+
+    private WebView ensureView() {
+        if (view == null) {
+            view = createSplashWebView();
+            if (retryListener != null) {
+                SplashRetryBridge.bind(view, context, retryListener);
+            }
+            if (root != null) {
+                root.addView(view, com.oc.ide.util.ViewParams.full());
+            }
+        }
+        return view;
     }
 
     public WebView view() {
-        return view;
+        return ensureView();
     }
 
     public int mode() {
@@ -54,21 +74,25 @@ public final class SplashController {
 
     public void setRetryListener(SplashRetryListener listener) {
         this.retryListener = listener;
-        SplashRetryBridge.bind(view, context, listener);
+        if (view != null) {
+            SplashRetryBridge.bind(view, context, listener);
+        }
     }
 
     /** First render of the loading splash (before any show* call). */
     public void loadInitial() {
         mode = MODE_LOADING;
-        SplashLoadingHtml.load(view, foreground(), background());
+        SplashLoadingHtml.load(ensureView(), foreground(), background());
     }
 
     /** Show the animated loading splash again (startup or post-restart ready). */
     public void showLoading() {
+        WebView wv = ensureView();
         setVisible();
-        if (mode != MODE_LOADING) {
+        if (mode != MODE_LOADING || blanked) {
             mode = MODE_LOADING;
-            SplashLoadingHtml.load(view, foreground(), background());
+            blanked = false;
+            SplashLoadingHtml.load(wv, foreground(), background());
         }
     }
 
@@ -77,10 +101,11 @@ public final class SplashController {
         if (fatalShown) {
             return;
         }
+        WebView wv = ensureView();
         setVisible();
         if (mode != MODE_TRANSIENT) {
             mode = MODE_TRANSIENT;
-            SplashOverlayHtml.show(view, "Restarting OpenCode", message,
+            SplashOverlayHtml.show(wv, "Restarting OpenCode", message,
                     foreground(), background(), false);
         }
     }
@@ -92,9 +117,10 @@ public final class SplashController {
         }
         fatalShown = true;
         mode = MODE_ERROR;
+        WebView wv = ensureView();
         setVisible();
-        SplashRetryBridge.bind(view, context, retryListener);
-        SplashOverlayHtml.show(view, "OpenCode failed to start", message,
+        SplashRetryBridge.bind(wv, context, retryListener);
+        SplashOverlayHtml.show(wv, "OpenCode failed to start", message,
                 foreground(), background(), retryListener != null);
     }
 
@@ -105,12 +131,17 @@ public final class SplashController {
 
     public void setVisible() {
         dismissed = false;
-        view.setAlpha(1f);
-        if (view.getVisibility() != View.VISIBLE) {
-            view.setVisibility(View.VISIBLE);
+        WebView wv = ensureView();
+        try {
+            wv.onResume();
+        } catch (Throwable ignored) {
+        }
+        wv.setAlpha(1f);
+        if (wv.getVisibility() != View.VISIBLE) {
+            wv.setVisibility(View.VISIBLE);
         }
         if (root != null) {
-            root.bringChildToFront(view);
+            root.bringChildToFront(wv);
         }
     }
 
@@ -120,13 +151,31 @@ public final class SplashController {
             return;
         }
         dismissed = true;
-        view.animate()
+        final WebView wv = view;
+        if (wv == null) {
+            return;
+        }
+        wv.animate()
                 .alpha(0f)
                 .setDuration(280)
                 .withEndAction(new Runnable() {
                     @Override
                     public void run() {
-                        view.setVisibility(View.GONE);
+                        if (!dismissed || view != wv) {
+                            return;
+                        }
+                        view = null;
+                        blanked = true;
+                        try {
+                            wv.setVisibility(View.GONE);
+                            if (root != null) {
+                                root.removeView(wv);
+                            }
+                            wv.stopLoading();
+                            wv.removeAllViews();
+                            wv.destroy();
+                        } catch (Throwable ignored) {
+                        }
                     }
                 })
                 .start();
@@ -134,6 +183,9 @@ public final class SplashController {
 
     /** Re-render the splash after a theme/configuration change. */
     public void refresh() {
+        if (view == null) {
+            return;
+        }
         view.setBackgroundColor(Color.TRANSPARENT);
         if (mode == MODE_LOADING && !dismissed) {
             SplashLoadingHtml.load(view, foreground(), background());
@@ -142,7 +194,9 @@ public final class SplashController {
 
     /** API31+: cross-fade the system splash into this overlay. */
     public void installExitAnimation(Activity activity) {
-        SplashExitInstaller.install(activity, view);
+        if (view != null) {
+            SplashExitInstaller.install(activity, view);
+        }
     }
 
     private String foreground() {

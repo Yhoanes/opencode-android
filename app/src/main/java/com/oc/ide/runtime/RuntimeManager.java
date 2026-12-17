@@ -96,7 +96,7 @@ public final class RuntimeManager {
         EnvInstallScheduler.schedule(this, envInstallStarted);
     }
 
-    /** Direct native Bionic command to boot OpenCode v2.4.2 server + daemon. */
+    /** Direct native Bionic command to boot OpenCode v2.6.1 server + daemon. */
     public String[] coreCommand() {
         File core = new File(getBinDir(), RuntimePaths.CORE_NAME);
         if (!core.isFile()) {

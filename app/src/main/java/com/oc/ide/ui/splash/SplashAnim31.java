@@ -20,10 +20,12 @@ public final class SplashAnim31 {
 
     public static void install(final Activity activity, final View dotSplash) {
         try {
-            android.window.SplashScreen screen = activity.getSplashScreen();
+            final android.window.SplashScreen screen = activity.getSplashScreen();
             if (screen == null) {
                 return;
             }
+            final java.lang.ref.WeakReference<View> splashRef =
+                    new java.lang.ref.WeakReference<>(dotSplash);
             Class<?> listenerClass = Class.forName(
                     "android.window.SplashScreen$OnExitAnimationListener");
             Object listener = java.lang.reflect.Proxy.newProxyInstance(
@@ -36,7 +38,11 @@ public final class SplashAnim31 {
                                              Object[] args) {
                             if ("onSplashScreenExit".equals(method.getName())
                                     && args != null && args.length == 1) {
-                                animateExit(args[0], dotSplash);
+                                animateExit(args[0], splashRef.get());
+                                try {
+                                    screen.clearOnExitAnimationListener();
+                                } catch (Throwable ignored) {
+                                }
                             }
                             return null;
                         }

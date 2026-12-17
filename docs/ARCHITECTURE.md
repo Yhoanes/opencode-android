@@ -1,10 +1,10 @@
-# OpenCode for Android — Architecture Specification (`v2.4.6-r1`)
+# OpenCode for Android — Architecture Specification (`v2.6.1-r1`)
 
 ## 1. Execution Model: Pure Bionic (`Zero PRoot`, `Zero Glibc`)
 
 ```mermaid
 flowchart LR
-    UI["Android WebView<br/>Pure SolidJS v2 UI (Extensions + About)"]
+    UI["Android WebView<br/>Rust / Rune WebAssembly UI (v2.6.1)"]
     J["Java Host (com.oc.ide)<br/>CoreServerService + EngineBridge"]
     OC["Pure Bionic ARM64 Engine<br/>files/runtime/bin/opencode + opencode-pty<br/>(127.0.0.1:45167)"]
     USR["Bionic Linux Userspace<br/>files/usr/bin (pkg, bash, rg, oc-box, git)"]
@@ -13,7 +13,7 @@ flowchart LR
     UI <-->|"HTTP + Cookie Auth + SSE/WS"| OC
     UI <-->|"@JavascriptInterface Android"| J
     J -->|"ProcessBuilder + WakeLock"| OC
-    OC -->|"bun-pty / tool execve"| USR
+    OC -->|"opencode-pty v9 / tool execve"| USR
     OC <-->|"stdio JSON-RPC"| MCP
     J -->|"Install + opencode reload"| MCP
 ```
@@ -29,7 +29,7 @@ flowchart LR
 2. **`EnvInstaller`:** Unpacks `assets/env/bootstrap/bootstrap.tar.gz` into `files/usr/`, overlays `oc-box`, `rg`, `pkg`, and profile scripts, and fixes shebangs/symlinks.
 3. **`OnboardingSeeder`:** Writes `$HOME/.config/opencode/service-stable.json` (`{"hostname":"127.0.0.1","port":45167,"password":"<csrfToken>"}`), `$HOME/.config/opencode/opencode.json` (`$schema` + Android `AGENTS.md` instructions), and default workspace `/storage/emulated/0/Documents/OpenCode/AGENTS.md`.
 4. **`CoreProcessSupervisor` + `CoreReadyProbe`:** Launches `opencode serve --service --hostname 127.0.0.1 --port 45167`, polls `GET /api/info` with HTTP Basic Auth (`opencode:<csrfToken>`), then calls `POST /api/pair` (`{"name":"OpenCode Android"}`) + `GET /auth/connect/:code` to mint a 30-day `opencode_session_45167` cookie token.
-5. **`AppLoader` + `LocalAssetServer`:** Writes `opencode_session_45167` into Android `CookieManager`, loads `http://127.0.0.1:45167/`, intercepts HTML root document responses in `AgyWebViewClient.shouldInterceptRequest()` to inject `<script src="/__oc_android_boot.js" defer></script>`, and dismisses the native splash overlay once SolidJS mounts `#root`.
+5. **`AppLoader` + `LocalAssetServer`:** Writes `opencode_session_45167` into Android `CookieManager`, loads `http://127.0.0.1:45167/`, intercepts HTML root document responses in `AgyWebViewClient.shouldInterceptRequest()` to inject `<script src="/__oc_android_boot.js" defer></script>`, and dismisses & destroys the native splash overlay once the Rust/Rune WebAssembly UI presents Frame 1 (`runepresent`).
 
 ---
 

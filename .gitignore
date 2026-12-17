@@ -10,7 +10,8 @@ web/generated/
 
 # Track compressed core archive (<100 MB); ignore uncompressed raw binary
 core/opencode
-!core/opencode.tar.gz
+core/opencode.tar.gz
+!core/opencode.tar.xz
 
 # Python & Rust build caches
 __pycache__/
