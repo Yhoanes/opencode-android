@@ -28,11 +28,6 @@ public final class AppLoader {
 
     public static void load(Context context, WebView webView, ThemeManager theme,
                             AndroidBridge bridge) {
-        load(context, webView, theme, bridge, false);
-    }
-
-    public static void load(Context context, WebView webView, ThemeManager theme,
-                            AndroidBridge bridge, boolean cpuFallback) {
         int port = bridge.getEnginePort();
         if (theme != null) {
             theme.applyToWebView(webView);
@@ -79,14 +74,7 @@ public final class AppLoader {
         } catch (Exception e) {
             Log.w(TAG, "default workspace mkdirs warning: " + e.getMessage());
         }
-        String authToken = (sessionToken != null && !sessionToken.isEmpty())
-                ? sessionToken
-                : CoreRuntimeState.csrfToken;
-        String startUrl = "http://127.0.0.1:" + port + "/" + (cpuFallback ? "?oc_cpu_fallback=1" : "");
-        if (authToken != null && !authToken.isEmpty()) {
-            startUrl = startUrl + "#token=" + android.net.Uri.encode(authToken);
-        }
-        webView.loadUrl(startUrl);
+        webView.loadUrl("http://127.0.0.1:" + port + "/");
     }
 
     private static String resolveOpenCodeLocale() {

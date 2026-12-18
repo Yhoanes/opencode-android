@@ -14,6 +14,9 @@ public final class CoreRuntimeState {
     public static volatile String csrfToken = null;
     /** 30-day session cookie token minted via /api/pair -> /auth/connect/:code for zero-prompt WebView auth. */
     public static volatile String sessionToken = null;
+    /** Default workspace path and registered OpenCode project ID warmed via /api/location before UI boot. */
+    public static volatile String defaultWorkspaceDir = null;
+    public static volatile String defaultProjectId = null;
 
     /** Fail-closed startup error, surfaced to the UI instead of a hung splash. */
     public static volatile String lastError = null;

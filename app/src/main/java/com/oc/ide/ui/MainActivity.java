@@ -75,7 +75,6 @@ public class MainActivity extends Activity
     private volatile boolean uiReadySignaled = false;
     private boolean activityResumed = false;
     private boolean startupStoragePermissionsChecked = false;
-    private boolean cpuFallbackAttempted = false;
     private int loadedGeneration = -1;
     private int mainFrameRetryCount = 0;
     private static final int MAX_MAIN_FRAME_RETRIES = 4;
@@ -119,11 +118,7 @@ public class MainActivity extends Activity
                 if (generation > 1) {
                     splash.showLoading();
                 }
-                if (cpuFallbackAttempted) {
-                    webViewHost.loadAppCpuFallback();
-                } else {
-                    webViewHost.loadApp();
-                }
+                webViewHost.loadApp();
                 handler.postDelayed(new Runnable() {
                     @Override
                     public void run() {
@@ -131,30 +126,7 @@ public class MainActivity extends Activity
                             return;
                         }
                         if (!activityResumed) {
-                            handler.postDelayed(this, 4000);
-                            return;
-                        }
-                        if (!cpuFallbackAttempted && webViewHost != null) {
-                            cpuFallbackAttempted = true;
-                            Log.w(TAG, "watchdog: first frame did not present in 12s; retrying with CPU fallback");
-                            try {
-                                webViewHost.getWebView().stopLoading();
-                            } catch (Throwable ignored) {
-                            }
-                            webViewHost.loadAppCpuFallback();
-                            handler.postDelayed(new Runnable() {
-                                @Override
-                                public void run() {
-                                    if (appLoaded && !splash.isFatalShown() && !uiReadySignaled) {
-                                        if (!activityResumed) {
-                                            handler.postDelayed(this, 3000);
-                                            return;
-                                        }
-                                        Log.w(TAG, "watchdog: auto-dismissing splash after CPU fallback timeout");
-                                        dismissSplash();
-                                    }
-                                }
-                            }, 8000);
+                            handler.postDelayed(this, 3000);
                             return;
                         }
                         Log.w(TAG, "watchdog: auto-dismissing splash after timeout");
@@ -231,7 +203,6 @@ public class MainActivity extends Activity
         splash.clearFatal();
         appLoaded = false;
         uiReadySignaled = false;
-        cpuFallbackAttempted = false;
         loadedGeneration = -1;
         mainFrameRetryCount = 0;
         splashDeadline = System.currentTimeMillis() + SPLASH_TIMEOUT_MS;
@@ -440,27 +411,20 @@ public class MainActivity extends Activity
     }
 
     private void requestStartupRuntimePermissionsIfNeeded() {
-        if (startupAudioPermissionRequested || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+        if (startupAudioPermissionRequested || Build.VERSION.SDK_INT < 33) {
             return;
         }
         if (!hasWindowFocus()) {
             return;
         }
-        List<String> needed = new ArrayList<>();
-        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+        // Microphone permission (RECORD_AUDIO) is requested strictly on-demand in
+        // AgyWebChromeClient.onPermissionRequest / requestMicAccessFromJs, never on cold boot.
+        if (checkSelfPermission("android.permission.POST_NOTIFICATIONS")
                 != PackageManager.PERMISSION_GRANTED) {
-            needed.add(android.Manifest.permission.RECORD_AUDIO);
-        }
-        if (Build.VERSION.SDK_INT >= 33) {
-            if (checkSelfPermission("android.permission.POST_NOTIFICATIONS")
-                    != PackageManager.PERMISSION_GRANTED) {
-                needed.add("android.permission.POST_NOTIFICATIONS");
-            }
-        }
-        if (!needed.isEmpty()) {
             startupAudioPermissionRequested = true;
             try {
-                requestPermissions(needed.toArray(new String[0]), REQUEST_AUDIO_PERMISSION);
+                requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},
+                        REQUEST_AUDIO_PERMISSION);
             } catch (Throwable ignored) {
             }
         }

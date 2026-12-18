@@ -389,35 +389,16 @@ public final class LocalAssetServer {
         String rawBinding = (rawBindingName != null && !rawBindingName.isEmpty())
                 ? JSONObject.quote(rawBindingName)
                 : "\"Android\"";
+        String defaultWs = CoreRuntimeState.defaultWorkspaceDir != null
+                ? CoreRuntimeState.defaultWorkspaceDir : "";
+        String defaultProjId = CoreRuntimeState.defaultProjectId != null
+                ? CoreRuntimeState.defaultProjectId : "";
         return "(function(){"
                 + "window.__OC_HOST_THEME__=" + JSONObject.quote(hostThemeHint) + ";"
                 + "window.__OC_HOST_LOCALE__=" + JSONObject.quote(hostLocaleHint) + ";"
-                + "window.RUNE_REDUCE_TRANSPARENCY='1';"
-                + "try{"
-                + "var _rs=JSON.parse(localStorage.getItem('opencode.global.dat:rune.settings')||'{}');"
-                + "var _useGpu=(_rs&&_rs.renderer==='gpu');"
-                + "if(!_useGpu){"
-                + "window.RUNE_CPU_FIRST='only';"
-                + "var _odpr=window.devicePixelRatio||1;"
-                + "if(_odpr>1.4){"
-                + "try{delete ResizeObserverEntry.prototype.devicePixelContentBoxSize;}catch(e1){"
-                + "try{Object.defineProperty(ResizeObserverEntry.prototype,'devicePixelContentBoxSize',{get:function(){return undefined;},configurable:true});}catch(e2){}"
-                + "}"
-                + "Object.defineProperty(window,'devicePixelRatio',{get:function(){return 1.4;},configurable:true});"
-                + "}"
-                + "var _ogc=HTMLCanvasElement.prototype.getContext;"
-                + "if(typeof _ogc==='function'&&!_ogc.__ocOpaque){"
-                + "var _ocGc=function(t,o){"
-                + "if(t==='2d'&&(this.hasAttribute('data-rune-canvas')||this.hasAttribute('data-rune-cpu')||this.isConnected)){"
-                + "o=(o&&typeof o==='object')?Object.assign({},o,{alpha:false}):{alpha:false};"
-                + "}"
-                + "return _ogc.call(this,t,o);"
-                + "};"
-                + "_ocGc.__ocOpaque=true;"
-                + "HTMLCanvasElement.prototype.getContext=_ocGc;"
-                + "}"
-                + "}"
-                + "}catch(e){window.RUNE_CPU_FIRST='only';}"
+                + "window.__OC_DEFAULT_WORKSPACE__=" + JSONObject.quote(defaultWs) + ";"
+                + "window.__OC_DEFAULT_PROJECT_ID__=" + JSONObject.quote(defaultProjId) + ";"
+                + "try{Object.defineProperty(navigator,'standalone',{get:function(){return true;},configurable:true});}catch(e){}"
                 + tokenInit
                 + "try{"
                 + "if(navigator.serviceWorker){"

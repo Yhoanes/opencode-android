@@ -43,7 +43,7 @@
     }
   } catch (e) {}
 
-  // Remove any legacy floating widget if cached in DOM
+  // Remove any legacy floating widget or previous Rune overlay if cached in DOM/storage
   function cleanupLegacyFloatingNodes() {
     [
       "oc-android-pill",
@@ -51,25 +51,60 @@
       "oc-android-hub-styles",
       "oc-agy-fab",
       "oc-rune-settings-bar",
-      "oc-rune-plugins-backdrop"
+      "oc-rune-plugins-backdrop",
+      "oc-rune-native-plugins",
+      "oc-rune-native-about-updates",
+      "oc-rune-native-settings-styles"
     ].forEach(function (id) {
       var n = document.getElementById(id);
       if (n && n.parentNode) n.parentNode.removeChild(n);
     });
+    try {
+      localStorage.removeItem("__oc_fast_canvas_v261");
+      var rawTips = localStorage.getItem("opencode.global.dat:tips.queue");
+      var tipsObj = rawTips ? JSON.parse(rawTips) : null;
+      var dism = (tipsObj && Array.isArray(tipsObj.dismissed)) ? tipsObj.dismissed.slice() : [];
+      var changedTips = false;
+      ["browse", "hex"].forEach(function (id) {
+        if (dism.indexOf(id) === -1) {
+          dism.push(id);
+          changedTips = true;
+        }
+      });
+      if (changedTips || (tipsObj && (tipsObj.current === "browse" || tipsObj.current === "hex"))) {
+        localStorage.setItem(
+          "opencode.global.dat:tips.queue",
+          JSON.stringify({
+            current: "",
+            shownAt: 0,
+            dismissed: dism,
+            dismissedAt: (tipsObj && tipsObj.dismissedAt) || Date.now(),
+            firstSeen: (tipsObj && tipsObj.firstSeen) || Date.now()
+          })
+        );
+      }
+    } catch (e) {}
   }
 
-  // Bidirectional RTL writing & LTR code/terminal isolation stylesheet
+  // Bidirectional RTL writing & LTR code/terminal isolation stylesheet (fixes Issue #1)
   function installBidiRtlStyles() {
     try {
       if (document.getElementById("oc-android-bidi-styles")) return;
       var style = document.createElement("style");
       style.id = "oc-android-bidi-styles";
       style.textContent = [
-        'textarea, input, [contenteditable="true"], [role="textbox"] {',
+        /* Natural per-paragraph RTL/LTR detection for Arabic, Hebrew, Persian & Urdu writing in prompt composer */
+        'textarea, [contenteditable="true"], [role="textbox"], [data-slot="composer-input"], .composer textarea {',
         "  unicode-bidi: plaintext;",
         "  text-align: start;",
         "}",
-        "pre, code {",
+        /* Natural bidirectional alignment in rendered chat messages & markdown prose */
+        '.markdown p, .markdown li, .markdown blockquote, [data-component="markdown"] p, [data-component="markdown"] li, [data-slot="message-text"] p {',
+        "  unicode-bidi: plaintext;",
+        "  text-align: start;",
+        "}",
+        /* Keep source code, diffs, terminal grid, and POSIX file paths strictly LTR even when UI is RTL */
+        'pre, code, .xterm, .xterm-screen, .xterm-viewport, [data-component="code"], [data-component="diff"], input.directory-picker-input {',
         "  direction: ltr;",
         "  unicode-bidi: isolate;",
         "}"
@@ -106,7 +141,81 @@
   installBidiRtlStyles();
   seedInitialHostLocaleOnce();
 
-  // Exact UTF-8 base64url decoder matching OpenCode's route directory segments
+  // Touch Menu -> Modal Dialog Ghost-Click Shield (fixes Issue #2):
+  // Kobalte selects `[data-component="menu-v2-item"]` on `pointerup`, which unmounts the menu and
+  // synchronously mounts `[data-component="dialog-overlay"]` under the finger before Android WebView
+  // dispatches the trailing compatibility `click` for that same tap, immediately dismissing the dialog.
+  (function installMenuToDialogGhostClickShield() {
+    var lastMenuReleaseTs = 0;
+    var armedOverlays = typeof WeakSet === "function" ? new WeakSet() : null;
+    var MENU_ITEM_SEL =
+      '[data-component="menu-v2-item"], [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]';
+
+    function isMenuItemTarget(target) {
+      var el = target && target.nodeType === 1 ? target : target && target.parentElement;
+      return !!(el && typeof el.closest === "function" && el.closest(MENU_ITEM_SEL));
+    }
+
+    function getDirectOverlayTarget(target) {
+      var el = target && target.nodeType === 1 ? target : target && target.parentElement;
+      if (!el || typeof el.matches !== "function") return null;
+      return el.matches('[data-component="dialog-overlay"], [data-dialog-backdrop]') ? el : null;
+    }
+
+    // Use PointerEvents + Mouse/Click only (zero non-passive touchstart/touchend listeners on document
+    // so Chromium's compositor thread keeps 100% non-blocking 120/144 Hz hardware touch scrolling).
+    document.addEventListener(
+      "pointerup",
+      function (ev) {
+        if (isMenuItemTarget(ev.target)) {
+          lastMenuReleaseTs = Date.now();
+        }
+      },
+      true
+    );
+
+    document.addEventListener(
+      "pointerdown",
+      function (ev) {
+        var overlay = getDirectOverlayTarget(ev.target);
+        if (!overlay) return;
+        if (Date.now() - lastMenuReleaseTs < 420) {
+          if (ev.cancelable) ev.preventDefault();
+          ev.stopPropagation();
+          if (typeof ev.stopImmediatePropagation === "function") ev.stopImmediatePropagation();
+          return;
+        }
+        if (armedOverlays) {
+          armedOverlays.add(overlay);
+        } else {
+          overlay.setAttribute("data-oc-backdrop-armed", "1");
+        }
+      },
+      true
+    );
+
+    ["mousedown", "mouseup", "click"].forEach(function (type) {
+      document.addEventListener(
+        type,
+        function (ev) {
+          var overlay = getDirectOverlayTarget(ev.target);
+          if (!overlay) return;
+          var isMenuGhostWindow = Date.now() - lastMenuReleaseTs < 450;
+          var sawPressOnOverlay = armedOverlays
+            ? armedOverlays.has(overlay)
+            : overlay.getAttribute("data-oc-backdrop-armed") === "1";
+          if (isMenuGhostWindow || !sawPressOnOverlay) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            if (typeof ev.stopImmediatePropagation === "function") ev.stopImmediatePropagation();
+          }
+        },
+        true
+      );
+    });
+  })();
+
+  // Exact UTF-8 base64url decoder matching OpenCode's _assets/encode-*.js
   function decodeBase64Url(encoded) {
     try {
       var b64 = encoded.replace(/-/g, "+").replace(/_/g, "/");
@@ -141,6 +250,9 @@
     if (first === "server" && segs.length >= 4 && (segs[2] === "session" || segs[2] === "automations")) {
       return true;
     }
+    if (segs.length >= 2 && (segs[1] === "session" || segs[1] === "automations")) {
+      return true;
+    }
     return false;
   }
 
@@ -148,23 +260,9 @@
     try {
       var curPath = window.location.pathname || "/";
       if (!isRecognizedOpenCodeV2Route(curPath)) {
-        var suffix = (window.location.search || "") + (window.location.hash || "");
-        origReplaceState.call(history, null, "", "/" + suffix);
+        origReplaceState.call(history, null, "", "/");
       }
     } catch (e) {}
-  }
-
-  function encodeBasicAuthUtf8(secret) {
-    try {
-      var bytes = new TextEncoder().encode("opencode:" + String(secret || "").trim());
-      var bin = "";
-      for (var i = 0; i < bytes.length; i++) {
-        bin += String.fromCharCode(bytes[i]);
-      }
-      return "Basic " + btoa(bin);
-    } catch (e) {
-      return "";
-    }
   }
 
   var hostConfigCache = null;
@@ -181,77 +279,201 @@
     return null;
   }
 
-  function buildCoreAuthHeaders() {
+  function makeDraftUuid() {
     try {
-      var cfg = getHostConfig();
-      if (cfg && cfg.csrfToken) {
-        var hdr = encodeBasicAuthUtf8(cfg.csrfToken);
-        if (hdr) return { Authorization: hdr };
+      if (window.crypto && typeof window.crypto.randomUUID === "function") {
+        return window.crypto.randomUUID();
+      }
+      if (window.crypto && typeof window.crypto.getRandomValues === "function") {
+        var b = new Uint8Array(16);
+        window.crypto.getRandomValues(b);
+        b[6] = (b[6] & 0x0f) | 0x40;
+        b[8] = (b[8] & 0x3f) | 0x80;
+        var hex = [];
+        for (var i = 0; i < 16; i++) {
+          hex.push((b[i] < 16 ? "0" : "") + b[i].toString(16));
+        }
+        return (
+          hex.slice(0, 4).join("") + "-" +
+          hex.slice(4, 6).join("") + "-" +
+          hex.slice(6, 8).join("") + "-" +
+          hex.slice(8, 10).join("") + "-" +
+          hex.slice(10, 16).join("")
+        );
       }
     } catch (e) {}
-    try {
-      var originKey = window.location.origin;
-      var sessMap = JSON.parse(sessionStorage.getItem("opencode-rune.session-token") || "{}");
-      var tok = sessMap[originKey] || sessMap[originKey + "/"];
-      if (!tok) {
-        var signMap = JSON.parse(localStorage.getItem("opencode-rune.signin") || "{}");
-        tok = signMap[originKey] || signMap[originKey + "/"];
-      }
-      if (tok) {
-        var hdr2 = encodeBasicAuthUtf8(tok);
-        if (hdr2) return { Authorization: hdr2 };
-      }
-    } catch (e) {}
-    return {};
+    return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, function (c) {
+      var r = (Math.random() * 16) | 0;
+      var v = c === "x" ? r : (r & 0x3) | 0x8;
+      return v.toString(16);
+    });
+  }
+
+  function isLoopbackOrigin(url) {
+    return typeof url === "string" && /^http:\/\/(?:127\.0\.0\.1|localhost):\d+$/.test(url);
   }
 
   function seedDefaultWorkspaceOnce() {
     try {
-      if (localStorage.getItem("__oc_default_ws_seeded_v4") === "1") {
-        return;
-      }
       var cfg = getHostConfig();
-      if (!cfg) return;
-      var filesDir = cfg.home || "/data/user/0/com.oc.ide/files";
-      var workspaceDir = cfg.workspaceDir || "/storage/emulated/0/Documents/OpenCode";
-      if (!workspaceDir || workspaceDir === filesDir) return;
-      localStorage.setItem("__oc_default_ws_seeded_v4", "1");
-      var hdrs = buildCoreAuthHeaders();
-      fetch("/api/project?directory=" + encodeURIComponent(workspaceDir), {
-        headers: hdrs,
-        credentials: "same-origin"
-      }).catch(function () {});
+      var filesDir = (cfg && cfg.home) || "/data/user/0/com.oc.ide/files";
+      var hintedWs =
+        typeof window.__OC_DEFAULT_WORKSPACE__ === "string"
+          ? window.__OC_DEFAULT_WORKSPACE__.trim()
+          : "";
+      var workspaceDir =
+        hintedWs || (cfg && cfg.workspaceDir) || "/storage/emulated/0/Documents/OpenCode";
+      if (!workspaceDir || workspaceDir === filesDir) {
+        workspaceDir = filesDir + "/OpenCode";
+      }
+      var projectId =
+        typeof window.__OC_DEFAULT_PROJECT_ID__ === "string"
+          ? window.__OC_DEFAULT_PROJECT_ID__.trim()
+          : "";
+      var currentOrigin = window.location.origin;
+
+      // 1. Keep persisted local loopback tabs aligned with current loopback engine port
+      var rawTabs = localStorage.getItem("opencode.window.browser.dat:tabs");
+      var parsedTabs = null;
+      if (rawTabs) {
+        try {
+          parsedTabs = JSON.parse(rawTabs);
+        } catch (e) {
+          parsedTabs = null;
+        }
+        if (Array.isArray(parsedTabs) && parsedTabs.length > 0) {
+          var tabsRewritten = false;
+          parsedTabs.forEach(function (t) {
+            if (t && isLoopbackOrigin(t.server) && t.server !== currentOrigin) {
+              t.server = currentOrigin;
+              tabsRewritten = true;
+            }
+          });
+          if (tabsRewritten) {
+            localStorage.setItem("opencode.window.browser.dat:tabs", JSON.stringify(parsedTabs));
+          }
+        }
+      }
+      var rawRecent = localStorage.getItem("opencode.window.browser.dat:tabs.recent");
+      if (rawRecent) {
+        try {
+          var parsedRecent = JSON.parse(rawRecent);
+          if (
+            parsedRecent &&
+            parsedRecent.target &&
+            isLoopbackOrigin(parsedRecent.target.server) &&
+            parsedRecent.target.server !== currentOrigin
+          ) {
+            parsedRecent.target.server = currentOrigin;
+            localStorage.setItem(
+              "opencode.window.browser.dat:tabs.recent",
+              JSON.stringify(parsedRecent)
+            );
+          }
+        } catch (e) {}
+      }
+
+      // 2. Register default OpenCode workspace in opencode.global.dat:server so New Session never
+      //    falls back to the internal app sandbox root (/data/user/0/com.oc.ide/files)
+      var seededKey = "__oc_default_ws_seeded_v4:" + workspaceDir;
+      if (localStorage.getItem(seededKey) !== "1") {
+        var rawServer = localStorage.getItem("opencode.global.dat:server");
+        var serverObj = null;
+        try {
+          serverObj = rawServer ? JSON.parse(rawServer) : null;
+        } catch (e) {
+          serverObj = null;
+        }
+        if (!serverObj || typeof serverObj !== "object") {
+          serverObj = {
+            list: [],
+            hidden: {},
+            lastProjectID: {},
+            usedProjectIDs: {},
+            closedProjectIDs: {},
+            hostnames: {},
+            projects: {}
+          };
+        }
+        serverObj.lastProjectID = serverObj.lastProjectID || {};
+        serverObj.usedProjectIDs = serverObj.usedProjectIDs || {};
+        serverObj.projects = serverObj.projects || {};
+        if (projectId && projectId !== "global") {
+          if (!serverObj.lastProjectID.local) {
+            serverObj.lastProjectID.local = projectId;
+          }
+          var usedLocal = Array.isArray(serverObj.usedProjectIDs.local)
+            ? serverObj.usedProjectIDs.local.slice()
+            : [];
+          if (usedLocal.indexOf(projectId) === -1) {
+            usedLocal.push(projectId);
+          }
+          serverObj.usedProjectIDs.local = usedLocal;
+        } else {
+          var legacyLocal = Array.isArray(serverObj.projects.local)
+            ? serverObj.projects.local.slice()
+            : [];
+          var hasWs = legacyLocal.some(function (p) {
+            return p && p.worktree === workspaceDir;
+          });
+          if (!hasWs) {
+            legacyLocal.push({ worktree: workspaceDir });
+          }
+          serverObj.projects.local = legacyLocal;
+        }
+        localStorage.setItem("opencode.global.dat:server", JSON.stringify(serverObj));
+        localStorage.setItem(seededKey, "1");
+        if (!projectId) {
+          fetch(
+            "/api/location?location%5Bdirectory%5D=" + encodeURIComponent(workspaceDir),
+            { credentials: "include" }
+          ).catch(function () {});
+        }
+      }
+
+      // 3. First launch after fresh install: open directly into the classic OpenCode New Session
+      //    chat screen (/new-session?draftId=<uuid>) instead of the empty Home ("Aún no hay nada") list
+      if (localStorage.getItem("__oc_first_chat_boot_v1") !== "1") {
+        localStorage.setItem("__oc_first_chat_boot_v1", "1");
+        if (!Array.isArray(parsedTabs) || parsedTabs.length === 0) {
+          var draftId = makeDraftUuid();
+          var initialDraft = {
+            type: "draft",
+            draftID: draftId,
+            server: currentOrigin,
+            directory: workspaceDir
+          };
+          localStorage.setItem("opencode.window.browser.dat:tabs", JSON.stringify([initialDraft]));
+          localStorage.setItem(
+            "opencode.window.browser.dat:tabs.recent",
+            JSON.stringify({
+              key: "draft:" + draftId,
+              target: {
+                server: currentOrigin,
+                directory: workspaceDir
+              }
+            })
+          );
+          var draftRoute = "/new-session?draftId=" + encodeURIComponent(draftId);
+          localStorage.setItem("opencode.pwa.last-route", draftRoute);
+          if ((window.location.pathname || "/") === "/" && !window.location.search) {
+            origReplaceState.call(history, null, "", draftRoute);
+          }
+        }
+      }
     } catch (e) {}
   }
 
-  var protoPush = History && History.prototype && History.prototype.pushState;
-  var protoReplace = History && History.prototype && History.prototype.replaceState;
-  if (typeof protoReplace === "function") {
-    History.prototype.replaceState = function () {
-      var r = protoReplace.apply(this, arguments);
-      scheduleNativeUiSync();
-      return r;
-    };
-  } else {
-    history.replaceState = function () {
-      var r = origReplaceState.apply(this, arguments);
-      scheduleNativeUiSync();
-      return r;
-    };
-  }
-  if (typeof protoPush === "function") {
-    History.prototype.pushState = function () {
-      var r = protoPush.apply(this, arguments);
-      scheduleNativeUiSync();
-      return r;
-    };
-  } else {
-    history.pushState = function () {
-      var r = origPushState.apply(this, arguments);
-      scheduleNativeUiSync();
-      return r;
-    };
-  }
+  history.replaceState = function () {
+    var r = origReplaceState.apply(this, arguments);
+    scheduleNativeUiSync();
+    return r;
+  };
+  history.pushState = function () {
+    var r = origPushState.apply(this, arguments);
+    scheduleNativeUiSync();
+    return r;
+  };
   window.addEventListener("popstate", function () {
     normalizeInvalidRouteBeforeMount();
     scheduleNativeUiSync();
@@ -260,91 +482,21 @@
   normalizeInvalidRouteBeforeMount();
   seedDefaultWorkspaceOnce();
 
-  // 2. Seed initial host theme before Rune Web / SolidJS mounts if user hasn't explicitly chosen one
-  function readStoredOpenCodeScheme() {
-    var keys = [
-      "opencode.global.dat:rune.settings",
-      "opencode.global.dat:theme",
-      "opencode.global.dat:settings.v3",
-      "opencode-color-scheme"
-    ];
-    for (var i = 0; i < keys.length; i++) {
-      try {
-        var raw = localStorage.getItem(keys[i]);
-        if (!raw) continue;
-        var norm = raw.trim().toLowerCase();
-        if (norm === "dark" || norm === "light" || norm === "system") return norm;
-        var parsed = JSON.parse(raw);
-        if (typeof parsed === "string") {
-          var s0 = parsed.trim().toLowerCase();
-          if (s0 === "dark" || s0 === "light" || s0 === "system") return s0;
-          continue;
-        }
-        if (parsed && typeof parsed === "object") {
-          var cand =
-            parsed.appearance ||
-            parsed.colorScheme ||
-            parsed.scheme ||
-            parsed.mode ||
-            (parsed.appearance && (parsed.appearance.colorScheme || parsed.appearance.scheme));
-          if (typeof cand === "string") {
-            var s1 = cand.trim().toLowerCase();
-            if (s1 === "dark" || s1 === "light" || s1 === "system") return s1;
-          }
-        }
-      } catch (e) {}
-    }
-    return "";
-  }
-
+  // 2. Seed initial host theme before SolidJS mounts if user hasn't explicitly chosen one
   try {
-    var existingScheme = readStoredOpenCodeScheme();
+    var existingScheme = localStorage.getItem("opencode-color-scheme");
     var hostHint = window.__OC_HOST_THEME__;
-    var seedScheme = existingScheme || (hostHint === "dark" || hostHint === "light" ? hostHint : "");
-    var rawRuneCfg = localStorage.getItem("opencode.global.dat:rune.settings");
-    var runeCfg = rawRuneCfg ? JSON.parse(rawRuneCfg) : {};
-    if (!runeCfg || typeof runeCfg !== "object" || Array.isArray(runeCfg)) runeCfg = {};
-    var runeCfgDirty = false;
-    if ((seedScheme === "dark" || seedScheme === "light") && !existingScheme) {
-      localStorage.setItem("opencode-color-scheme", seedScheme);
+    if (!existingScheme && (hostHint === "dark" || hostHint === "light")) {
+      localStorage.setItem("opencode-color-scheme", hostHint);
+      document.documentElement.dataset.colorScheme = hostHint;
+      document.documentElement.style.backgroundColor = hostHint === "dark" ? "#080808" : "#fafafa";
     }
-    if (!runeCfg.appearance && (seedScheme === "dark" || seedScheme === "light")) {
-      runeCfg.appearance = seedScheme;
-      runeCfgDirty = true;
-    }
-    if (!localStorage.getItem("__oc_fast_canvas_v261")) {
-      localStorage.setItem("__oc_fast_canvas_v261", "1");
-      runeCfg.renderer = "cpu";
-      runeCfgDirty = true;
-    } else if (!runeCfg.renderer) {
-      runeCfg.renderer = "cpu";
-      runeCfgDirty = true;
-    }
-    if (runeCfgDirty) {
-      localStorage.setItem("opencode.global.dat:rune.settings", JSON.stringify(runeCfg));
-    }
-    if (runeCfg.renderer !== "gpu") {
-      window.RUNE_CPU_FIRST = "only";
-    }
-    if (seedScheme === "dark" || seedScheme === "light") {
-      document.documentElement.dataset.scheme =
-        runeCfg.appearance === "light" ? "light" : (runeCfg.appearance === "dark" ? "dark" : seedScheme);
-      document.documentElement.dataset.colorScheme = document.documentElement.dataset.scheme;
-      document.documentElement.style.backgroundColor =
-        document.documentElement.dataset.scheme === "dark" ? "#080808" : "#fafafa";
-    }
-  } catch (e) {
-    window.RUNE_CPU_FIRST = "only";
-  }
-
-  try {
-    console.info("[OC_ANDROID] boot initialized (RUNE_CPU_FIRST=" + String(window.RUNE_CPU_FIRST || "") + ")");
   } catch (e) {}
 
-  // 3. Dismiss native splash once OpenCode v2.6 Rune Web presents Frame 1 (`runepresent`) or #root mounts
+  // 3. Dismiss native splash once OpenCode's SolidJS #root mounts (cancels fallback timer cleanly)
   var uiSignaled = false;
   var safetyReadyTimer = null;
-  function signalUiReady(reason) {
+  function signalUiReady() {
     if (uiSignaled) return;
     uiSignaled = true;
     if (safetyReadyTimer !== null) {
@@ -352,57 +504,15 @@
       safetyReadyTimer = null;
     }
     try {
-      console.info("[OC_ANDROID] signalUiReady (" + String(reason || "ready") + ")");
-    } catch (e) {}
-    try {
       if (host && typeof host.onUiReady === "function") {
         host.onUiReady();
       }
     } catch (e) {}
   }
 
-  document.addEventListener("runepresent", function () {
-    requestAnimationFrame(function () {
-      signalUiReady("runepresent");
-      scheduleNativeUiSync();
-    });
-  }, { once: true });
-
-  try {
-    if (typeof PerformanceObserver === "function") {
-      var gpuPerfObs = new PerformanceObserver(function (list) {
-        var entries = list.getEntries();
-        for (var i = 0; i < entries.length; i++) {
-          var nm = entries[i] && entries[i].name;
-          if (nm === "web.handover.done") {
-            console.info("[OC_ANDROID] WebGPU handover complete (hardware GPU active)");
-            gpuPerfObs.disconnect();
-            break;
-          } else if (nm === "web.gpu.failed" || nm === "web.handover.failed") {
-            console.warn("[OC_ANDROID] WebGPU fallback to CPU (" + nm + ")");
-            gpuPerfObs.disconnect();
-            break;
-          }
-        }
-      });
-      gpuPerfObs.observe({ type: "mark", buffered: true });
-    }
-  } catch (e) {}
-
-  window.addEventListener("runepanic", function (ev) {
-    try {
-      var d = (ev && ev.detail) || {};
-      console.error("[OC_ANDROID] runepanic: " + (d.message || "unknown") + " @ " + (d.location || "") + " [" + (d.phase || "") + "]");
-    } catch (e) {}
-  });
-
   function checkRootReady() {
-    var runeCanvas = document.querySelector("canvas[data-rune-canvas]");
-    var skeleton = document.getElementById("shell-skeleton");
-    var runeReady = !!(runeCanvas && (!skeleton || skeleton.hidden));
     var root = document.getElementById("root");
-    var solidReady = !!(root && root.childNodes && root.childNodes.length > 0);
-    if (runeReady || solidReady) {
+    if (root && root.childNodes && root.childNodes.length > 0) {
       if (safetyReadyTimer !== null) {
         clearTimeout(safetyReadyTimer);
         safetyReadyTimer = null;
@@ -423,7 +533,7 @@
   function syncHostTheme() {
     if (!host) return;
     try {
-      var visual = document.documentElement.dataset.scheme || document.documentElement.dataset.colorScheme;
+      var visual = document.documentElement.dataset.colorScheme;
       if (visual !== "dark" && visual !== "light") {
         visual = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
       }
@@ -431,7 +541,7 @@
         lastSyncedVisual = visual;
         host.onVisualThemeChanged(visual);
       }
-      var pref = readStoredOpenCodeScheme() || "system";
+      var pref = localStorage.getItem("opencode-color-scheme") || "system";
       if (pref !== lastSyncedPref && typeof host.setTheme === "function") {
         lastSyncedPref = pref;
         host.setTheme(pref);
@@ -443,7 +553,6 @@
         lastDocDir = curDir;
         renderPluginsCatalogIfMounted(true);
         updateAboutLinkLabel();
-        syncRuneNativeSettingsPanels(true);
       }
     } catch (e) {}
   }
@@ -452,9 +561,8 @@
     var themeObs = new MutationObserver(syncHostTheme);
     themeObs.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ["data-scheme", "data-color-scheme", "data-theme", "class", "lang", "dir"]
+      attributeFilter: ["data-color-scheme", "data-theme", "class", "lang", "dir"]
     });
-    window.addEventListener("storage", syncHostTheme);
   } catch (e) {}
 
   // 5. SSE & WebSocket Background Resume Guard (reconnects /event & /pty after Android Doze)
@@ -487,6 +595,15 @@
         if (loc === "ar") return "ar";
         if (loc === "es") return "es";
         if (loc) return "en";
+      }
+
+      var heading = document.querySelector(
+        ".settings-extension-heading, .settings-tab-header h2, .directory-picker [data-slot='dialog-title']"
+      );
+      if (heading) {
+        var htxt = heading.textContent || "";
+        if (/[\u0600-\u06FF]/.test(htxt)) return "ar";
+        if (/extensiones|disponible|proveedores|acerca|proyecto|carpeta/i.test(htxt)) return "es";
       }
 
       var navLang = (navigator.language || "").toLowerCase();
@@ -533,8 +650,9 @@
   }
 
   // 7. Native OpenCode Integrations (zero foreign floating buttons):
-  //    (A) Settings -> Extensions -> Plugins (#oc-rune-native-plugins catalog)
-  //    (B) Settings -> About (#oc-rune-native-about-updates GitHub Releases OTA updater)
+  //    (A) Settings -> Extensions -> Plugins (native .settings-extension-row catalog)
+  //    (B) Settings -> About (native .settings-about-link GitHub Releases OTA updater)
+  //    (C) DirectoryPickerDialog (.directory-picker-actions -> Storage & Android File Manager)
   var REMOTE_CATALOG_URL =
     "https://raw.githubusercontent.com/Yhoanes/antigravity-android-plugins/main/catalog.json";
   var REMOTE_CACHE_KEY = "__oc_plugins_remote_overlay_v1";
@@ -547,26 +665,10 @@
   var pluginErrors = {};
   var currentSearchQuery = "";
   var latestUpdateState = { type: "idle" };
+  var dirPickerCallbacks = {};
+  var dirPickerSeq = 0;
   var pluginCallbacks = {};
   var pluginOpSeq = 0;
-
-  function publishRuneWebUpdateProtocol(st) {
-    try {
-      if (!st || typeof st !== "object") return;
-      window.opencodeApplyWebUpdate = function () {
-        if (host && typeof host.applyAppUpdateAuth === "function" && bridgeToken) {
-          host.applyAppUpdateAuth(bridgeToken);
-          return true;
-        }
-        return false;
-      };
-      var nextWebState = st.type === "ready" ? "ready" : "idle";
-      if (window.opencodeWebUpdateState !== nextWebState) {
-        window.opencodeWebUpdateState = nextWebState;
-        window.dispatchEvent(new CustomEvent("opencodewebupdate", { detail: { state: nextWebState } }));
-      }
-    } catch (e) {}
-  }
 
   function handleNativeUpdaterState(st) {
     if (!st) return;
@@ -575,12 +677,20 @@
     }
     if (st && typeof st === "object") {
       latestUpdateState = st;
-      publishRuneWebUpdateProtocol(st);
       updateAboutLinkLabel();
     }
   }
   window.__ocOnUpdaterStateChanged = handleNativeUpdaterState;
+  window.__agOnUpdaterStateChanged = handleNativeUpdaterState;
   window.__onNativeUpdaterState = handleNativeUpdaterState;
+
+  window.__ocOnDirectoryPicked = function (cbId, chosenPath) {
+    var fn = cbId && dirPickerCallbacks[cbId];
+    if (cbId) delete dirPickerCallbacks[cbId];
+    if (typeof fn === "function") {
+      fn(chosenPath || "");
+    }
+  };
 
   window.__ocOnPluginOpDone = function (cbId, rawJson) {
     var fn = cbId && pluginCallbacks[cbId];
@@ -771,16 +881,14 @@
   // Trigger OpenCode's in-memory /api/location/reload so MCP & Skills tabs refresh immediately over SSE
   function triggerOpenCodeHotReload() {
     try {
-      var hdrs = buildCoreAuthHeaders();
-      fetch("/api/location/reload", { method: "POST", headers: hdrs, credentials: "same-origin" }).catch(function () {});
+      fetch("/api/location/reload", { method: "POST", credentials: "include" }).catch(function () {});
       var seg = (window.location.pathname || "").split("/").filter(Boolean)[0];
       if (seg && seg !== "settings" && seg !== "session") {
         var decoded = decodeBase64Url(seg);
         if (decoded && decoded.charAt(0) === "/") {
           fetch("/api/location/reload?directory=" + encodeURIComponent(decoded), {
             method: "POST",
-            headers: hdrs,
-            credentials: "same-origin"
+            credentials: "include"
           }).catch(function () {});
         }
       }
@@ -880,7 +988,7 @@
           (isUpdate
             ? tr("Error al actualizar el plugin", "Plugin update failed", "فشل تحديث الإضافة")
             : tr("Error al instalar el plugin", "Plugin installation failed", "فشل تثبيت الإضافة"));
-      } else {
+      } else if (!res.reloaded) {
         triggerOpenCodeHotReload();
       }
       renderPluginsCatalogIfMounted(true);
@@ -916,7 +1024,7 @@
       delete busyPlugins[p.name];
       if (res && res.ok === false && res.error) {
         pluginErrors[p.name] = res.error;
-      } else {
+      } else if (!res || !res.reloaded) {
         triggerOpenCodeHotReload();
       }
       renderPluginsCatalogIfMounted(true);
@@ -944,7 +1052,7 @@
       delete busyPlugins[p.name];
       if (res && res.ok === false && res.error) {
         pluginErrors[p.name] = res.error;
-      } else {
+      } else if (!res || !res.reloaded) {
         triggerOpenCodeHotReload();
       }
       renderPluginsCatalogIfMounted(true);
@@ -960,19 +1068,41 @@
   }
 
   function findPluginsSectionElement() {
-    return document.getElementById("oc-rune-native-plugins-list");
+    var tabs = document.querySelector(".settings-extensions-tabs");
+    if (!tabs) return null;
+
+    var pluginsPanel = tabs.querySelector('[data-slot="tabs-v2-content"][id$="-content-plugins"]');
+    if (!pluginsPanel) {
+      var triggers = tabs.querySelectorAll('[data-slot="tabs-v2-trigger"]');
+      if (triggers.length >= 2) {
+        var ctrlId = triggers[1].getAttribute("aria-controls");
+        if (ctrlId) {
+          pluginsPanel = document.getElementById(ctrlId);
+        }
+      }
+    }
+    if (!pluginsPanel || pluginsPanel.hasAttribute("hidden")) {
+      return null;
+    }
+    return pluginsPanel.querySelector(".settings-section") || pluginsPanel;
   }
 
-  // Bind input listener ONLY to Settings search input (never global document input)
+  // Bind input listener ONLY to Settings search input (never global document input — fixes OC-05)
   function findAndBindSettingsSearchInput() {
-    var runeInp = document.getElementById("oc-rune-native-plugins-search");
-    if (runeInp && !runeInp.hasAttribute("data-oc-search-bound")) {
-      runeInp.setAttribute("data-oc-search-bound", "1");
-      runeInp.addEventListener("input", function () {
+    var scope = document.querySelector(".settings-extensions-tabs")
+      ? (document.querySelector(".settings-extensions-tabs").parentElement || document)
+      : null;
+    if (!scope) return null;
+    var inp = scope.querySelector(
+      '.settings-search input, input[type="search"], input[placeholder*="Buscar"], input[placeholder*="Search"], input[placeholder*="بحث"]'
+    );
+    if (inp && !inp.hasAttribute("data-oc-search-bound")) {
+      inp.setAttribute("data-oc-search-bound", "1");
+      inp.addEventListener("input", function () {
         renderPluginsCatalogIfMounted(false);
       });
     }
-    return runeInp;
+    return inp;
   }
 
   function readSettingsSearchQuery() {
@@ -1154,716 +1284,240 @@
     });
   }
 
-  // (B) Native About Page OTA Update Card (Rune About section)
+  // (B) Native About Page OTA Update Link (.settings-about-details)
   function updateAboutLinkLabel() {
-    var runeAboutSection = document.getElementById("oc-rune-about-upd-section-title");
-    var runeAboutTitle = document.getElementById("oc-rune-about-upd-title");
-    var runeAboutDesc = document.getElementById("oc-rune-about-upd-desc");
-    var runeAboutBtn = document.getElementById("oc-rune-about-upd-btn");
-    if (!runeAboutBtn) return;
-
+    var btn = document.querySelector('[data-oc-about-update="1"] button');
+    if (!btn) return;
     var st = latestUpdateState || { type: "idle" };
     var t = st.type || "idle";
     var ver = (st.update && st.update.version) || st.version || "";
     var installedVer = st.installedVersion || (host && host.getAppVersion ? host.getAppVersion() : "");
-    var actionBtnLabel;
-    var statusDesc;
-    var busy = false;
-    var isPrimary = false;
+    var nextLabel;
 
     if (t === "checking" || t === "checking for updates") {
-      actionBtnLabel = tr("Buscando…", "Checking…", "جارٍ البحث…");
-      statusDesc = tr(
-        "Comprobando versiones disponibles" + (installedVer ? " · v" + installedVer : ""),
-        "Checking available releases" + (installedVer ? " · v" + installedVer : ""),
-        "جارٍ التحقق من الإصدارات المتاحة" + (installedVer ? " · v" + installedVer : "")
-      );
-      busy = true;
+      nextLabel = tr("Buscando actualizaciones…", "Checking for updates…", "جارٍ التحقق من التحديثات…");
     } else if (t === "available for download" || t === "downloading") {
       var pct = typeof st.progress === "number" && st.progress >= 0
         ? " (" + Math.round(st.progress) + "%)"
         : "";
-      statusDesc = tr(
+      nextLabel = tr(
         "Descargando actualización" + (ver ? " v" + ver : "") + pct + "…",
         "Downloading update" + (ver ? " v" + ver : "") + pct + "…",
         "جارٍ تنزيل التحديث" + (ver ? " v" + ver : "") + pct + "…"
       );
-      actionBtnLabel = tr("Descargando…" + pct, "Downloading…" + pct, "جارٍ التنزيل…" + pct);
-      busy = true;
     } else if (t === "ready") {
-      actionBtnLabel = tr("Instalar", "Install", "تثبيت");
-      statusDesc = tr(
-        "La actualización" + (ver ? " v" + ver : "") + " está lista para instalar.",
-        "Update" + (ver ? " v" + ver : "") + " is ready to install.",
-        "التحديث" + (ver ? " v" + ver : "") + " جاهز للتثبيت."
+      nextLabel = tr(
+        "Instalar actualización disponible" + (ver ? " (v" + ver + ")" : ""),
+        "Install available update" + (ver ? " (v" + ver + ")" : ""),
+        "تثبيت التحديث المتاح" + (ver ? " (v" + ver + ")" : "")
       );
-      isPrimary = true;
     } else if (st.result === "up-to-date") {
-      actionBtnLabel = tr("Buscar ahora", "Check now", "تحقق الآن");
-      statusDesc = tr(
-        "Estás usando la última versión de OpenCode" + (installedVer ? " (v" + installedVer + ")" : "") + ".",
-        "You are using the latest version of OpenCode" + (installedVer ? " (v" + installedVer + ")" : "") + ".",
-        "أنت تستخدم أحدث إصدار من OpenCode" + (installedVer ? " (v" + installedVer + ")" : "") + "."
+      nextLabel = tr(
+        "OpenCode está actualizado" + (installedVer ? " (v" + installedVer + ")" : "") + " · Buscar de nuevo",
+        "OpenCode is up to date" + (installedVer ? " (v" + installedVer + ")" : "") + " · Check again",
+        "OpenCode محدّث" + (installedVer ? " (v" + installedVer + ")" : "") + " · تحقق مجدداً"
       );
     } else if (st.result === "error") {
-      actionBtnLabel = tr("Reintentar", "Retry", "إعادة المحاولة");
-      statusDesc = tr(
-        "No se pudieron buscar actualizaciones. Inténtalo de nuevo.",
-        "Could not check for updates. Try again.",
-        "تعذر التحقق من التحديثات. حاول مرة أخرى."
+      nextLabel = tr(
+        "Reintentar búsqueda de actualizaciones",
+        "Retry update check",
+        "إعادة محاولة البحث عن التحديثات"
       );
     } else {
-      actionBtnLabel = tr("Buscar ahora", "Check now", "تحقق الآن");
-      statusDesc = tr(
-        "Buscar actualizaciones manualmente e instalarlas si hay alguna" + (installedVer ? " (v" + installedVer + ")" : ""),
-        "Manually check for updates and install if available" + (installedVer ? " (v" + installedVer + ")" : ""),
-        "البحث عن التحديثات يدوياً وتثبيتها إن وجدت" + (installedVer ? " (v" + installedVer + ")" : "")
-      );
+      nextLabel = tr("Buscar actualizaciones", "Check for updates", "التحقق من التحديثات");
     }
 
-    if (runeAboutSection) {
-      runeAboutSection.textContent = tr("Actualizaciones", "Updates", "التحديثات");
-    }
-    if (runeAboutTitle) {
-      runeAboutTitle.textContent = tr("Buscar actualizaciones", "Check for updates", "البحث عن التحديثات");
-    }
-    if (runeAboutDesc) {
-      runeAboutDesc.textContent = statusDesc;
-    }
-    runeAboutBtn.textContent = actionBtnLabel;
-    runeAboutBtn.disabled = busy;
-    if (isPrimary) {
-      runeAboutBtn.setAttribute("data-primary", "1");
-    } else {
-      runeAboutBtn.removeAttribute("data-primary");
+    if (btn.textContent !== nextLabel) {
+      btn.textContent = nextLabel;
     }
   }
 
-  // (C) 100% Native In-Page Settings Integration for OpenCode v2.6+ Rust/Rune WebAssembly UI:
-  //     ZERO floating bars or buttons anywhere.
-  //     1. `Ajustes -> Extensiones -> Plugins`: In-flow native Settings card list inside `section#settings`.
-  //     2. `Ajustes -> Acerca de`: In-flow native `Actualizaciones` card inside `section#settings`.
-  //     3. Zero DOM observers outside `?settings` so 144 Hz chat/editor frame times stay ~7 ms.
-  function ensureRuneNativeSettingsStyles() {
-    if (document.getElementById("oc-rune-native-settings-styles")) return;
-    var st = document.createElement("style");
-    st.id = "oc-rune-native-settings-styles";
-    st.textContent = [
-      ":root {",
-      "  --oc-ns-card-bg: #ffffff;",
-      "  --oc-ns-card-border: #e5e5e5;",
-      "  --oc-ns-row-divider: #eeeeee;",
-      "  --oc-ns-input-bg: #f5f5f5;",
-      "  --oc-ns-input-border: #e0e0e0;",
-      "  --oc-ns-fg: #171717;",
-      "  --oc-ns-fg-muted: #6f6f6f;",
-      "  --oc-ns-btn-bg: #f4f4f5;",
-      "  --oc-ns-btn-border: #d4d4d8;",
-      "  --oc-ns-btn-hover: #e4e4e7;",
-      "  --oc-ns-sw-off: #d4d4d8;",
-      "  --oc-ns-sw-on: #2563eb;",
-      "}",
-      "@media (prefers-color-scheme: dark) {",
-      "  :root:not([data-scheme='light']) {",
-      "    --oc-ns-card-bg: #141414;",
-      "    --oc-ns-card-border: #222222;",
-      "    --oc-ns-row-divider: #202020;",
-      "    --oc-ns-input-bg: #181818;",
-      "    --oc-ns-input-border: #262626;",
-      "    --oc-ns-fg: #ededed;",
-      "    --oc-ns-fg-muted: #969696;",
-      "    --oc-ns-btn-bg: #1f1f1f;",
-      "    --oc-ns-btn-border: #2e2e2e;",
-      "    --oc-ns-btn-hover: #27272a;",
-      "    --oc-ns-sw-off: #3f3f46;",
-      "    --oc-ns-sw-on: #3b82f6;",
-      "  }",
-      "}",
-      ":root[data-scheme='dark'] {",
-      "  --oc-ns-card-bg: #141414;",
-      "  --oc-ns-card-border: #222222;",
-      "  --oc-ns-row-divider: #202020;",
-      "  --oc-ns-input-bg: #181818;",
-      "  --oc-ns-input-border: #262626;",
-      "  --oc-ns-fg: #ededed;",
-      "  --oc-ns-fg-muted: #969696;",
-      "  --oc-ns-btn-bg: #1f1f1f;",
-      "  --oc-ns-btn-border: #2e2e2e;",
-      "  --oc-ns-btn-hover: #27272a;",
-      "  --oc-ns-sw-off: #3f3f46;",
-      "  --oc-ns-sw-on: #3b82f6;",
-      "}",
-      "#oc-rune-native-plugins {",
-      "  position: fixed;",
-      "  z-index: 3;",
-      "  display: flex;",
-      "  flex-direction: column;",
-      "  gap: 10px;",
-      "  box-sizing: border-box;",
-      "  color: var(--oc-ns-fg);",
-      "  font-family: Inter, system-ui, -apple-system, sans-serif;",
-      "  pointer-events: auto;",
-      "  touch-action: pan-y;",
-      "}",
-      "#oc-rune-native-plugins-search-wrap {",
-      "  position: relative;",
-      "  flex-shrink: 0;",
-      "  display: flex;",
-      "  align-items: center;",
-      "}",
-      "#oc-rune-native-plugins-search-icon {",
-      "  position: absolute;",
-      "  inset-inline-start: 11px;",
-      "  width: 14px;",
-      "  height: 14px;",
-      "  color: var(--oc-ns-fg-muted);",
-      "  pointer-events: none;",
-      "}",
-      "#oc-rune-native-plugins-search {",
-      "  width: 100%;",
-      "  height: 34px;",
-      "  box-sizing: border-box;",
-      "  padding: 0 12px 0 32px;",
-      "  border-radius: 8px;",
-      "  border: 1px solid var(--oc-ns-input-border);",
-      "  background: var(--oc-ns-input-bg);",
-      "  color: var(--oc-ns-fg);",
-      "  font: 440 13px/18px Inter, system-ui, -apple-system, sans-serif;",
-      "  outline: none;",
-      "}",
-      "[dir='rtl'] #oc-rune-native-plugins-search {",
-      "  padding: 0 32px 0 12px;",
-      "}",
-      "#oc-rune-native-plugins-search::placeholder {",
-      "  color: var(--oc-ns-fg-muted);",
-      "}",
-      "#oc-rune-native-plugins-scroll {",
-      "  flex: 1;",
-      "  min-height: 0;",
-      "  overflow-y: auto;",
-      "  overscroll-behavior: contain;",
-      "  -webkit-overflow-scrolling: touch;",
-      "  touch-action: pan-y;",
-      "  padding-bottom: 12px;",
-      "  scrollbar-width: none;",
-      "}",
-      "#oc-rune-native-plugins-scroll::-webkit-scrollbar {",
-      "  width: 0;",
-      "  height: 0;",
-      "  display: none;",
-      "}",
-      "#oc-rune-native-plugins-list [data-component='settings-list'] {",
-      "  border-radius: 10px;",
-      "  border: 1px solid var(--oc-ns-card-border);",
-      "  background: var(--oc-ns-card-bg);",
-      "  overflow: hidden;",
-      "}",
-      "#oc-rune-native-plugins-list .settings-extension-row {",
-      "  display: flex;",
-      "  align-items: center;",
-      "  justify-content: space-between;",
-      "  gap: 14px;",
-      "  padding: 13px 16px;",
-      "  border-bottom: 1px solid var(--oc-ns-row-divider);",
-      "}",
-      "#oc-rune-native-plugins-list .settings-extension-row:last-child {",
-      "  border-bottom: 0;",
-      "}",
-      "#oc-rune-native-plugins-list .settings-extension-lead {",
-      "  display: flex;",
-      "  gap: 11px;",
-      "  min-width: 0;",
-      "  flex: 1;",
-      "}",
-      "#oc-rune-native-plugins-list svg[data-slot='icon-svg'] {",
-      "  width: 16px;",
-      "  height: 16px;",
-      "  flex-shrink: 0;",
-      "  color: var(--oc-ns-fg-muted);",
-      "}",
-      "#oc-rune-native-plugins-list .settings-provider-main {",
-      "  display: flex;",
-      "  align-items: baseline;",
-      "  flex-wrap: wrap;",
-      "  gap: 7px;",
-      "  font-weight: 560;",
-      "  font-size: 13.5px;",
-      "  line-height: 19px;",
-      "  color: var(--oc-ns-fg);",
-      "}",
-      "#oc-rune-native-plugins-list .text-11-regular {",
-      "  font-size: 12.2px;",
-      "  line-height: 17.5px;",
-      "  color: var(--oc-ns-fg-muted);",
-      "}",
-      "#oc-rune-native-plugins-list .settings-server-dialog-error {",
-      "  font-size: 11.5px;",
-      "  line-height: 16px;",
-      "  color: #ef4444;",
-      "  margin-top: 2px;",
-      "}",
-      "#oc-rune-native-plugins-list .settings-extension-trailing {",
-      "  display: flex;",
-      "  align-items: center;",
-      "  gap: 8px;",
-      "  flex-shrink: 0;",
-      "}",
-      "#oc-rune-native-plugins-list button[data-component='button-v2'], #oc-rune-about-upd-btn {",
-      "  appearance: none;",
-      "  height: 28px;",
-      "  padding: 0 11px;",
-      "  border-radius: 6px;",
-      "  border: 1px solid var(--oc-ns-btn-border);",
-      "  background: var(--oc-ns-btn-bg);",
-      "  color: var(--oc-ns-fg);",
-      "  font: 520 12.5px/16px Inter, system-ui, -apple-system, sans-serif;",
-      "  white-space: nowrap;",
-      "  cursor: pointer;",
-      "  touch-action: manipulation;",
-      "}",
-      "#oc-rune-native-plugins-list button[data-variant='ghost-muted'] {",
-      "  background: transparent;",
-      "  border-color: transparent;",
-      "  color: var(--oc-ns-fg-muted);",
-      "  padding: 0 8px;",
-      "}",
-      "#oc-rune-about-upd-btn[data-primary='1'] {",
-      "  background: var(--oc-ns-sw-on);",
-      "  border-color: var(--oc-ns-sw-on);",
-      "  color: #ffffff;",
-      "}",
-      "#oc-rune-native-plugins-list button:disabled, #oc-rune-about-upd-btn:disabled {",
-      "  opacity: 0.6;",
-      "  cursor: default;",
-      "}",
-      /* Exact OpenCode v2.6.1 rounded-rectangle blue switch matching Settings toggles */
-      "#oc-rune-native-plugins-list [data-component='switch'] {",
-      "  position: relative;",
-      "  width: 32px;",
-      "  height: 18px;",
-      "  display: inline-flex;",
-      "  align-items: center;",
-      "  touch-action: manipulation;",
-      "}",
-      "#oc-rune-native-plugins-list [data-slot='switch-input'] {",
-      "  position: absolute;",
-      "  opacity: 0;",
-      "  width: 0;",
-      "  height: 0;",
-      "}",
-      "#oc-rune-native-plugins-list [data-slot='switch-control'] {",
-      "  width: 32px;",
-      "  height: 18px;",
-      "  border-radius: 5px;",
-      "  background: var(--oc-ns-sw-off);",
-      "  padding: 2px;",
-      "  box-sizing: border-box;",
-      "  display: flex;",
-      "  align-items: center;",
-      "}",
-      "#oc-rune-native-plugins-list [data-checked] [data-slot='switch-control'] {",
-      "  background: var(--oc-ns-sw-on);",
-      "  justify-content: flex-end;",
-      "}",
-      "#oc-rune-native-plugins-list [data-slot='switch-thumb'] {",
-      "  width: 14px;",
-      "  height: 14px;",
-      "  border-radius: 3.5px;",
-      "  background: #ffffff;",
-      "}",
-      "#oc-rune-native-about-updates {",
-      "  position: fixed;",
-      "  z-index: 3;",
-      "  display: flex;",
-      "  flex-direction: column;",
-      "  gap: 7px;",
-      "  box-sizing: border-box;",
-      "  color: var(--oc-ns-fg);",
-      "  font-family: Inter, system-ui, -apple-system, sans-serif;",
-      "  pointer-events: auto;",
-      "}",
-      "#oc-rune-about-upd-section-title {",
-      "  font-size: 12.5px;",
-      "  font-weight: 580;",
-      "  line-height: 18px;",
-      "  color: var(--oc-ns-fg);",
-      "  padding: 0 2px;",
-      "}",
-      "#oc-rune-about-upd-card {",
-      "  display: flex;",
-      "  align-items: center;",
-      "  justify-content: space-between;",
-      "  gap: 14px;",
-      "  padding: 13px 16px;",
-      "  border-radius: 10px;",
-      "  border: 1px solid var(--oc-ns-card-border);",
-      "  background: var(--oc-ns-card-bg);",
-      "}",
-      "#oc-rune-about-upd-text {",
-      "  display: flex;",
-      "  flex-direction: column;",
-      "  gap: 2px;",
-      "  min-width: 0;",
-      "  flex: 1;",
-      "}",
-      "#oc-rune-about-upd-title {",
-      "  font-size: 13.5px;",
-      "  font-weight: 560;",
-      "  line-height: 19px;",
-      "  color: var(--oc-ns-fg);",
-      "}",
-      "#oc-rune-about-upd-desc {",
-      "  font-size: 12.2px;",
-      "  line-height: 17px;",
-      "  color: var(--oc-ns-fg-muted);",
-      "}",
-      "#oc-rune-native-about-updates[data-compact='1'] {",
-      "  gap: 0;",
-      "}",
-      "#oc-rune-native-about-updates[data-compact='1'] #oc-rune-about-upd-section-title {",
-      "  display: none;",
-      "}",
-      "#oc-rune-native-about-updates[data-compact='1'] #oc-rune-about-upd-card {",
-      "  padding: 8px 11px;",
-      "  gap: 10px;",
-      "}",
-      "#oc-rune-native-about-updates[data-compact='1'] #oc-rune-about-upd-title {",
-      "  font-size: 12.5px;",
-      "  line-height: 16px;",
-      "}",
-      "#oc-rune-native-about-updates[data-compact='1'] #oc-rune-about-upd-desc {",
-      "  font-size: 11.2px;",
-      "  line-height: 15px;",
-      "}"
-    ].join("\n");
-    (document.head || document.documentElement).appendChild(st);
-  }
-
-  function isRuneSettingsOpen() {
+  function mountAboutUpdaterIfVisible() {
+    if (!host) return;
+    var details = document.querySelector(".settings-about-details");
+    if (!details) return;
+    if (details.querySelector('[data-oc-about-update="1"]')) {
+      updateAboutLinkLabel();
+      return;
+    }
     try {
-      if (!document.querySelector("canvas[data-rune-canvas]")) return false;
-      var sp = new URLSearchParams(window.location.search || "");
-      return sp.has("settings");
+      if (typeof host.getUpdateStateJson === "function") {
+        latestUpdateState = JSON.parse(host.getUpdateStateJson() || '{"type":"idle"}');
+      }
+    } catch (e) {}
+
+    var p = document.createElement("p");
+    p.setAttribute("data-oc-about-update", "1");
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "settings-about-link";
+    btn.addEventListener("click", function () {
+      if (latestUpdateState && latestUpdateState.type === "ready") {
+        if (typeof host.applyAppUpdateAuth === "function" && bridgeToken) {
+          host.applyAppUpdateAuth(bridgeToken);
+        }
+      } else {
+        latestUpdateState = { type: "checking for updates" };
+        updateAboutLinkLabel();
+        if (typeof host.checkForAppUpdates === "function") host.checkForAppUpdates(true);
+      }
+    });
+    p.appendChild(btn);
+    details.appendChild(p);
+    updateAboutLinkLabel();
+  }
+
+  // (C) Native Android Storage & System Folder Picker inside OpenCode's DirectoryPickerDialog
+  function getExtStorageRoot() {
+    if (host && typeof host.getExternalStoragePath === "function") {
+      try {
+        var p = host.getExternalStoragePath();
+        if (p && p.charAt(0) === "/") return p;
+      } catch (e) {}
+    }
+    return "/storage/emulated/0";
+  }
+
+  function navigateDirectoryPickerTo(picker, targetPath) {
+    if (!picker || !targetPath) return false;
+    var inp = picker.querySelector("input.directory-picker-input") || picker.querySelector('input[role="combobox"]');
+    if (!inp) return false;
+    try {
+      // Trailing slash guarantees Ye(e) === -1 in OpenCode v2's combobox so Enter triggers choose.directory directly
+      var normalized = targetPath === "/" ? "/" : targetPath.replace(/\/+$/, "") + "/";
+      var setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value");
+      if (setter && setter.set) {
+        setter.set.call(inp, normalized);
+      } else {
+        inp.value = normalized;
+      }
+      inp.dispatchEvent(new Event("input", { bubbles: true }));
+      inp.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Enter",
+          code: "Enter",
+          keyCode: 13,
+          which: 13,
+          bubbles: true,
+          cancelable: true
+        })
+      );
+      return true;
     } catch (e) {
       return false;
     }
   }
 
-  var runeSettingsA11yObs = null;
-  var runeSettingsObservedEl = null;
-  var runeSettingsResizeBound = false;
-
-  function unmountRuneNativeSettingsPanels() {
-    var p = document.getElementById("oc-rune-native-plugins");
-    if (p && p.parentNode) p.parentNode.removeChild(p);
-    var a = document.getElementById("oc-rune-native-about-updates");
-    if (a && a.parentNode) a.parentNode.removeChild(a);
+  function registerProjectAndGoHome(chosenPath) {
+    fetch("/api/location?location%5Bdirectory%5D=" + encodeURIComponent(chosenPath), {
+      credentials: "include"
+    })
+      .catch(function () {})
+      .then(function () {
+        window.location.assign("/");
+      });
   }
 
-  function disconnectRuneSettingsObserver() {
-    if (runeSettingsA11yObs) {
-      runeSettingsA11yObs.disconnect();
-      runeSettingsA11yObs = null;
-      runeSettingsObservedEl = null;
+  function confirmPickedDirectoryInDialog(chosenPath) {
+    if (!chosenPath || chosenPath.charAt(0) !== "/") return;
+    var picker = document.querySelector(".directory-picker");
+    if (!picker || !navigateDirectoryPickerTo(picker, chosenPath)) {
+      registerProjectAndGoHome(chosenPath);
+      return;
     }
-  }
 
-  function ensureRuneSettingsObserver() {
-    var a11y = document.querySelector("[data-rune-a11y]");
-    if (!a11y) return null;
-    if (!runeSettingsResizeBound) {
-      runeSettingsResizeBound = true;
-      window.addEventListener(
-        "resize",
-        function () {
-          if (isRuneSettingsOpen()) scheduleNativeUiSync();
-        },
-        { passive: true }
-      );
-    }
-    if (runeSettingsA11yObs && runeSettingsObservedEl === a11y) {
-      return a11y;
-    }
-    disconnectRuneSettingsObserver();
-    runeSettingsObservedEl = a11y;
-    runeSettingsA11yObs = new MutationObserver(function () {
-      if (!isRuneSettingsOpen()) {
-        disconnectRuneSettingsObserver();
-        unmountRuneNativeSettingsPanels();
+    var frames = 0;
+    function pollConfirmButton() {
+      frames++;
+      var curPicker = document.querySelector(".directory-picker");
+      if (!curPicker) return;
+      var submitBtn = curPicker.querySelector('button[data-variant="contrast"]');
+      if (submitBtn && !submitBtn.disabled) {
+        submitBtn.click();
         return;
       }
-      scheduleNativeUiSync();
-    });
-    runeSettingsA11yObs.observe(a11y, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ["style", "aria-selected", "aria-expanded"]
-    });
-    return a11y;
+      if (frames < 20) {
+        requestAnimationFrame(pollConfirmButton);
+      } else {
+        var closeBtn = curPicker.querySelector('[data-slot="dialog-close-button"]');
+        if (closeBtn) closeBtn.click();
+        registerProjectAndGoHome(chosenPath);
+      }
+    }
+    requestAnimationFrame(pollConfirmButton);
   }
 
-  function hasOpenRunePopupOrDialog(a11y) {
-    if (!a11y) return false;
-    return !!a11y.querySelector(
-      '#popup-menu, [role="menu"], [role="listbox"], [role="dialog"], [role="alertdialog"]'
+  function mountDirectoryPickerAndroidActions() {
+    if (!host) return;
+    var picker = document.querySelector(".directory-picker");
+    if (!picker) return;
+
+    // Only enhance folder-selection mode (skip single-file picker mode)
+    var submitBtn = picker.querySelector('button[data-variant="contrast"]');
+    if (submitBtn && /archivo|file|ملف/i.test(submitBtn.textContent || "")) {
+      return;
+    }
+
+    var actions =
+      picker.querySelector(".directory-picker-actions") ||
+      picker.querySelector('[data-slot="dialog-footer"]') ||
+      (submitBtn && submitBtn.parentElement);
+    if (!actions || actions.querySelector('[data-oc-android-dir-btn="1"]')) return;
+
+    var extPath = getExtStorageRoot();
+
+    // 1. Quick jump to /storage/emulated/0 inside OpenCode's built-in tree
+    var storageBtn = createNativeButton(
+      tr("Almacenamiento", "Storage", "التخزين"),
+      "ghost",
+      "normal",
+      false,
+      function (ev) {
+        ev.preventDefault();
+        navigateDirectoryPickerTo(picker, extPath);
+      }
     );
-  }
+    storageBtn.setAttribute("data-oc-android-dir-btn", "1");
 
-  function mountOrUpdateRunePluginsPanel(settingsSec, tabsEl, forceRebuild) {
-    ensureRuneNativeSettingsStyles();
-    var panel = document.getElementById("oc-rune-native-plugins");
-    if (!panel) {
-      panel = document.createElement("div");
-      panel.id = "oc-rune-native-plugins";
-      panel.setAttribute("data-oc-native-plugins-root", "1");
-
-      var searchWrap = document.createElement("div");
-      searchWrap.id = "oc-rune-native-plugins-search-wrap";
-
-      var ns = "http://www.w3.org/2000/svg";
-      var sIcon = document.createElementNS(ns, "svg");
-      sIcon.id = "oc-rune-native-plugins-search-icon";
-      sIcon.setAttribute("viewBox", "0 0 16 16");
-      sIcon.setAttribute("fill", "none");
-      sIcon.setAttribute("aria-hidden", "true");
-      var cir = document.createElementNS(ns, "circle");
-      cir.setAttribute("cx", "7");
-      cir.setAttribute("cy", "7");
-      cir.setAttribute("r", "4.75");
-      cir.setAttribute("stroke", "currentColor");
-      cir.setAttribute("stroke-width", "1.4");
-      var ln = document.createElementNS(ns, "path");
-      ln.setAttribute("d", "M10.6 10.6L13.8 13.8");
-      ln.setAttribute("stroke", "currentColor");
-      ln.setAttribute("stroke-width", "1.4");
-      ln.setAttribute("stroke-linecap", "round");
-      sIcon.appendChild(cir);
-      sIcon.appendChild(ln);
-
-      var search = document.createElement("input");
-      search.id = "oc-rune-native-plugins-search";
-      search.type = "search";
-
-      searchWrap.appendChild(sIcon);
-      searchWrap.appendChild(search);
-
-      var scrollWrap = document.createElement("div");
-      scrollWrap.id = "oc-rune-native-plugins-scroll";
-      scrollWrap.addEventListener(
-        "wheel",
-        function (ev) {
-          ev.stopPropagation();
-        },
-        { passive: true }
-      );
-
-      var listHost = document.createElement("div");
-      listHost.id = "oc-rune-native-plugins-list";
-      scrollWrap.appendChild(listHost);
-
-      panel.appendChild(searchWrap);
-      panel.appendChild(scrollWrap);
-      document.body.appendChild(panel);
-      forceRebuild = true;
-    }
-
-    var searchEl = document.getElementById("oc-rune-native-plugins-search");
-    if (searchEl) {
-      var ph = tr("Buscar plugins…", "Search plugins…", "البحث في الإضافات…");
-      if (searchEl.placeholder !== ph) searchEl.placeholder = ph;
-    }
-
-    var sRect = settingsSec.getBoundingClientRect();
-    var tRect = tabsEl.getBoundingClientRect();
-    var anchorBottom = tRect.bottom + 36;
-    var maxHeaderRight = 0;
-    var paras = settingsSec.querySelectorAll("p");
-    for (var i = 0; i < paras.length; i++) {
-      var pr = paras[i].getBoundingClientRect();
-      if (pr.height > 0 && pr.right > maxHeaderRight && pr.right <= sRect.right) {
-        maxHeaderRight = pr.right;
-      }
-      if (pr.top >= tRect.bottom - 2 && pr.top < tRect.bottom + 72 && pr.height > 0) {
-        if (pr.bottom > anchorBottom) anchorBottom = pr.bottom;
-      }
-    }
-
-    var leftPx = Math.round(Math.max(sRect.left + 12, tRect.left));
-    var rightEdge = Math.round(maxHeaderRight > leftPx + 240 ? maxHeaderRight : sRect.right - 12);
-    var widthPx = Math.max(240, rightEdge - leftPx);
-    var topPx = Math.round(Math.max(sRect.top + 8, anchorBottom + 12));
-    var heightPx = Math.max(120, Math.round(sRect.bottom - topPx - 10));
-
-    panel.style.display = "flex";
-    panel.style.left = leftPx + "px";
-    panel.style.top = topPx + "px";
-    panel.style.width = widthPx + "px";
-    panel.style.height = heightPx + "px";
-
-    renderPluginsCatalogIfMounted(!!forceRebuild);
-  }
-
-  function mountOrUpdateRuneAboutCard(settingsSec) {
-    ensureRuneNativeSettingsStyles();
-    var wrap = document.getElementById("oc-rune-native-about-updates");
-    if (!wrap) {
-      try {
-        if (typeof host.getUpdateStateJson === "function") {
-          var initSt = JSON.parse(host.getUpdateStateJson() || '{"type":"idle"}');
-          if (initSt && typeof initSt === "object") {
-            latestUpdateState = initSt;
-            publishRuneWebUpdateProtocol(initSt);
+    // 2. Native Android File Manager folder picker (supports creating new folders natively)
+    var safBtn = createNativeButton(
+      tr("Gestor de archivos", "File Manager", "مدير الملفات"),
+      "secondary",
+      "normal",
+      false,
+      function (ev) {
+        ev.preventDefault();
+        if (typeof host.pickProjectDirectoryAuth !== "function" || !bridgeToken) return;
+        var cbId = "dir_" + (++dirPickerSeq) + "_" + Date.now();
+        dirPickerCallbacks[cbId] = function (chosenPath) {
+          if (chosenPath) {
+            confirmPickedDirectoryInDialog(chosenPath);
           }
-        }
-      } catch (e) {}
-
-      wrap = document.createElement("div");
-      wrap.id = "oc-rune-native-about-updates";
-      wrap.setAttribute("data-oc-about-update", "1");
-
-      var secTitle = document.createElement("div");
-      secTitle.id = "oc-rune-about-upd-section-title";
-
-      var card = document.createElement("div");
-      card.id = "oc-rune-about-upd-card";
-
-      var textCol = document.createElement("div");
-      textCol.id = "oc-rune-about-upd-text";
-
-      var titleEl = document.createElement("div");
-      titleEl.id = "oc-rune-about-upd-title";
-
-      var descEl = document.createElement("div");
-      descEl.id = "oc-rune-about-upd-desc";
-
-      textCol.appendChild(titleEl);
-      textCol.appendChild(descEl);
-
-      var btn = document.createElement("button");
-      btn.type = "button";
-      btn.id = "oc-rune-about-upd-btn";
-      btn.addEventListener("click", function () {
-        if (latestUpdateState && latestUpdateState.type === "ready") {
-          if (typeof host.applyAppUpdateAuth === "function" && bridgeToken) {
-            host.applyAppUpdateAuth(bridgeToken);
-          }
-        } else {
-          latestUpdateState = {
-            type: "checking for updates",
-            installedVersion: host && host.getAppVersion ? host.getAppVersion() : ""
-          };
-          updateAboutLinkLabel();
-          if (typeof host.checkForAppUpdates === "function") host.checkForAppUpdates(true);
-        }
-      });
-
-      card.appendChild(textCol);
-      card.appendChild(btn);
-      wrap.appendChild(secTitle);
-      wrap.appendChild(card);
-      document.body.appendChild(wrap);
-    }
-
-    updateAboutLinkLabel();
-
-    var sRect = settingsSec.getBoundingClientRect();
-    var paras = settingsSec.querySelectorAll("p");
-    var lowestBottom = sRect.top + 320;
-    var centerSum = 0;
-    var centerCount = 0;
-    for (var i = 0; i < paras.length; i++) {
-      var pr = paras[i].getBoundingClientRect();
-      if (pr.height > 0 && pr.width > 40) {
-        if (pr.bottom > lowestBottom) {
-          lowestBottom = pr.bottom;
-        }
-        centerSum += pr.left + pr.width / 2;
-        centerCount++;
+        };
+        host.pickProjectDirectoryAuth(bridgeToken, cbId);
       }
-    }
-
-    var contentCenterX = centerCount > 0 ? centerSum / centerCount : sRect.left + sRect.width / 2;
-    var paneLeft = Math.max(sRect.left, contentCenterX - 420);
-    var paneRight = Math.min(window.innerWidth - 12, sRect.right);
-
-    wrap.removeAttribute("data-compact");
-    var cardWidth = Math.min(460, Math.max(260, Math.round(paneRight - paneLeft - 24)));
-    var leftPx = Math.round(Math.max(sRect.left + 12, Math.min(paneRight - cardWidth - 12, contentCenterX - cardWidth / 2)));
-
-    wrap.style.display = "flex";
-    wrap.style.width = cardWidth + "px";
-    wrap.style.left = leftPx + "px";
-
-    var measuredH = wrap.offsetHeight || 86;
-    var idealTop = Math.round(lowestBottom + 66);
-
-    if (idealTop + measuredH <= sRect.bottom - 10) {
-      wrap.style.top = Math.max(Math.round(sRect.top + 12), idealTop) + "px";
-    } else {
-      // Short landscape viewport where ANOMALY extends past the fold: place compact card in the empty top-right corner of About
-      wrap.setAttribute("data-compact", "1");
-      var compactW = Math.min(290, Math.max(220, Math.round((paneRight - contentCenterX) + 120)));
-      wrap.style.width = compactW + "px";
-      wrap.style.left = Math.round(Math.max(sRect.left + 12, paneRight - compactW - 16)) + "px";
-      wrap.style.top = Math.round(sRect.top + 14) + "px";
-    }
-  }
-
-  function syncRuneNativeSettingsPanels(forceRebuild) {
-    if (!host || !document.body) return;
-    if (!isRuneSettingsOpen()) {
-      disconnectRuneSettingsObserver();
-      unmountRuneNativeSettingsPanels();
-      return;
-    }
-
-    var a11y = ensureRuneSettingsObserver();
-    if (!a11y) {
-      unmountRuneNativeSettingsPanels();
-      return;
-    }
-
-    if (hasOpenRunePopupOrDialog(a11y)) {
-      var pOpen = document.getElementById("oc-rune-native-plugins");
-      if (pOpen) pOpen.style.display = "none";
-      var aOpen = document.getElementById("oc-rune-native-about-updates");
-      if (aOpen) aOpen.style.display = "none";
-      return;
-    }
-
-    var settingsSec = a11y.querySelector("section#settings") || a11y.querySelector('[id^="settings-page"]');
-    if (!settingsSec) {
-      unmountRuneNativeSettingsPanels();
-      return;
-    }
-
-    var extTabs = settingsSec.querySelector("#settings-extensions-tabs");
-    var tabBtns = extTabs ? extTabs.querySelectorAll('button[role="tab"]') : null;
-    var isPluginsTabActive = !!(
-      tabBtns &&
-      tabBtns.length >= 2 &&
-      tabBtns[1].getAttribute("aria-selected") === "true"
     );
+    safBtn.setAttribute("data-oc-android-dir-btn", "2");
 
-    if (isPluginsTabActive) {
-      var oldAbout = document.getElementById("oc-rune-native-about-updates");
-      if (oldAbout && oldAbout.parentNode) oldAbout.parentNode.removeChild(oldAbout);
-      mountOrUpdateRunePluginsPanel(settingsSec, extTabs, !!forceRebuild);
-      return;
+    actions.insertBefore(safBtn, actions.firstChild);
+    actions.insertBefore(storageBtn, safBtn.nextSibling);
+
+    // Default initial folder tree to /storage/emulated/0 instead of internal /data/user/0 sandbox
+    if (!picker.hasAttribute("data-oc-storage-defaulted")) {
+      picker.setAttribute("data-oc-storage-defaulted", "1");
+      setTimeout(function () {
+        var curPicker = document.querySelector(".directory-picker");
+        if (!curPicker) return;
+        var inp = curPicker.querySelector("input.directory-picker-input") || curPicker.querySelector('input[role="combobox"]');
+        var sel =
+          curPicker.querySelector(".directory-picker-selection-text") ||
+          curPicker.querySelector('.directory-picker-breadcrumb[aria-current="location"]');
+        var selTxt = sel ? (sel.textContent || "").trim() : "";
+        if ((!inp || !inp.value) && (!selTxt || selTxt === "~" || selTxt.indexOf("/data/user/") === 0)) {
+          navigateDirectoryPickerTo(curPicker, extPath);
+        }
+      }, 180);
     }
-
-    var oldPlugins = document.getElementById("oc-rune-native-plugins");
-    if (oldPlugins && oldPlugins.parentNode) oldPlugins.parentNode.removeChild(oldPlugins);
-
-    var isAboutPageActive = !!settingsSec.querySelector('a[href="https://github.com/thdxr"]');
-    if (isAboutPageActive) {
-      mountOrUpdateRuneAboutCard(settingsSec);
-      return;
-    }
-
-    var oldAbout2 = document.getElementById("oc-rune-native-about-updates");
-    if (oldAbout2 && oldAbout2.parentNode) oldAbout2.parentNode.removeChild(oldAbout2);
   }
 
   var syncScheduled = false;
@@ -1874,33 +1528,86 @@
       syncScheduled = false;
       cleanupLegacyFloatingNodes();
       installBidiRtlStyles();
-      syncRuneNativeSettingsPanels(false);
+      if (document.querySelector(".settings-extensions-tabs")) {
+        renderPluginsCatalogIfMounted(false);
+      }
+      if (document.querySelector(".settings-about-details")) {
+        mountAboutUpdaterIfVisible();
+      }
+      if (document.querySelector(".directory-picker")) {
+        mountDirectoryPickerAndroidActions();
+      }
     });
+  }
+
+  function isInsideInjectedAndroidNode(node) {
+    if (!node) return false;
+    var el = node.nodeType === 1 ? node : node.parentElement;
+    if (!el || typeof el.closest !== "function") return false;
+    return !!el.closest('[data-oc-about-update], [data-oc-native-plugins], [data-oc-android-dir-btn]');
+  }
+
+  function hasActionableSurfaceInMutations(mutations) {
+    for (var i = 0; i < mutations.length; i++) {
+      var m = mutations[i];
+      if (!m || isInsideInjectedAndroidNode(m.target)) {
+        continue;
+      }
+      if (m.type === "attributes") {
+        var tEl = m.target && m.target.nodeType === 1 ? m.target : null;
+        if (tEl && typeof tEl.closest === "function" && tEl.closest(".settings-extensions-tabs")) {
+          return true;
+        }
+        continue;
+      }
+      if (m.type === "childList" && m.addedNodes && m.addedNodes.length > 0) {
+        for (var j = 0; j < m.addedNodes.length; j++) {
+          var node = m.addedNodes[j];
+          if (node && node.nodeType === 1 && !isInsideInjectedAndroidNode(node)) {
+            var cls = typeof node.className === "string" ? node.className : "";
+            if (
+              cls.indexOf("settings") !== -1 ||
+              cls.indexOf("dialog") !== -1 ||
+              cls.indexOf("directory-picker") !== -1 ||
+              (node.querySelector &&
+                node.querySelector(".settings-extensions-tabs, .settings-about-details, .directory-picker"))
+            ) {
+              return true;
+            }
+          }
+        }
+      }
+    }
+    return false;
   }
 
   function initOnDomReady() {
     cleanupLegacyFloatingNodes();
     installBidiRtlStyles();
-    try {
-      if (host && typeof host.getUpdateStateJson === "function") {
-        var st0 = JSON.parse(host.getUpdateStateJson() || '{"type":"idle"}');
-        if (st0 && typeof st0 === "object") {
-          latestUpdateState = st0;
-          publishRuneWebUpdateProtocol(st0);
-        }
-      }
-    } catch (e) {}
     if (!checkRootReady()) {
       var readyObs = new MutationObserver(function () {
         if (checkRootReady()) {
           readyObs.disconnect();
-          scheduleNativeUiSync();
         }
       });
       readyObs.observe(document.documentElement, { childList: true, subtree: true });
     }
     syncHostTheme();
     scheduleNativeUiSync();
+
+    var uiObs = new MutationObserver(function (mutations) {
+      if (hasActionableSurfaceInMutations(mutations)) {
+        scheduleNativeUiSync();
+      }
+    });
+    if (document.body) {
+      uiObs.observe(document.body, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["hidden", "data-selected", "aria-selected"]
+      });
+    }
   }
 
   if (document.readyState === "loading") {

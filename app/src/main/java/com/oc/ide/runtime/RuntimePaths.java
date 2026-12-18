@@ -81,7 +81,7 @@ public final class RuntimePaths {
             }
         } catch (Throwable ignored) {
         }
-        File internalWs = new File(appContext.getFilesDir(), "workspace");
+        File internalWs = new File(appContext.getFilesDir(), "OpenCode");
         if (!internalWs.isDirectory()) {
             internalWs.mkdirs();
         }

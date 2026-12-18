@@ -468,10 +468,6 @@ public final class EngineBridge {
         String csrf = getCsrfToken();
         if (port > 0) {
             httpOk = postLocationReload(port, csrf, null);
-            File defaultWs = runtime.getDefaultWorkspaceDir();
-            if (defaultWs != null && defaultWs.isDirectory()) {
-                postLocationReload(port, csrf, defaultWs.getAbsolutePath());
-            }
             if (httpOk) {
                 return true;
             }

@@ -61,8 +61,9 @@ public final class CoreReadyProbe {
     }
 
     /**
-     * Warms OpenCode's default external workspace (/storage/emulated/0/Documents/OpenCode)
-     * so it is registered as an active location before the SolidJS UI opens.
+     * Warms OpenCode's default workspace (/storage/emulated/0/Documents/OpenCode, or
+     * app-private OpenCode fallback) via /api/location so it is registered in OpenCode's
+     * project table before the SolidJS UI opens its first New Session chat screen.
      */
     public static void warmDefaultWorkspace(int port, String password, File workspaceDir) {
         if (workspaceDir == null) return;
@@ -71,18 +72,37 @@ public final class CoreReadyProbe {
             if (!workspaceDir.isDirectory()) {
                 workspaceDir.mkdirs();
             }
-            String q = URLEncoder.encode(workspaceDir.getAbsolutePath(), "UTF-8");
-            URL url = new URL("http://127.0.0.1:" + port + "/api/project?directory=" + q);
+            String absPath = workspaceDir.getAbsolutePath();
+            CoreRuntimeState.defaultWorkspaceDir = absPath;
+            String q = URLEncoder.encode(absPath, "UTF-8");
+            URL url = new URL("http://127.0.0.1:" + port + "/api/location?location%5Bdirectory%5D=" + q);
             conn = (HttpURLConnection) url.openConnection();
             conn.setRequestMethod("GET");
-            conn.setConnectTimeout(1200);
-            conn.setReadTimeout(2000);
+            conn.setConnectTimeout(1500);
+            conn.setReadTimeout(3000);
             if (password != null && !password.isEmpty()) {
                 conn.setRequestProperty("Authorization", basicAuthHeader(password));
             }
             conn.setRequestProperty("Accept", "application/json");
-            conn.getResponseCode();
-        } catch (Exception ignored) {
+            if (conn.getResponseCode() == 200) {
+                try (InputStream in = conn.getInputStream()) {
+                    String body = IoUtil.readAll(in, "UTF-8");
+                    JSONObject root = new JSONObject(body);
+                    JSONObject proj = root.optJSONObject("project");
+                    if (proj != null) {
+                        String pid = proj.optString("id", "");
+                        String wt = proj.optString("worktree", absPath);
+                        if (!pid.isEmpty()) {
+                            CoreRuntimeState.defaultProjectId = pid;
+                        }
+                        if (!wt.isEmpty()) {
+                            CoreRuntimeState.defaultWorkspaceDir = wt;
+                        }
+                    }
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "warmDefaultWorkspace warning: " + e.getMessage());
         } finally {
             if (conn != null) conn.disconnect();
         }

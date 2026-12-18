@@ -144,12 +144,7 @@ public final class WebViewHost {
 
     /** Loads the local OpenCode origin with session cookie and host theme hint. */
     public void loadApp() {
-        AppLoader.load(context, webView, theme, bridge, false);
-    }
-
-    /** Reloads the local OpenCode origin with RUNE_CPU_FIRST=only fallback if WebGPU hung. */
-    public void loadAppCpuFallback() {
-        AppLoader.load(context, webView, theme, bridge, true);
+        AppLoader.load(context, webView, theme, bridge);
     }
 
     /** Detaches JS interfaces, callbacks, parent view, and destroys the underlying WebView cleanly. */
