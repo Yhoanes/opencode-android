@@ -161,7 +161,17 @@ public final class CoreProcessSupervisor {
             }
             if (CoreReadyProbe.probeOnce(port, csrf)) {
                 CoreReadyProbe.warmDefaultWorkspace(port, csrf, runtime.getDefaultWorkspaceDir());
-                String sessionToken = CoreReadyProbe.mintSessionToken(port, csrf);
+                String sessionToken = null;
+                for (int i = 0; i < 3; i++) {
+                    sessionToken = CoreReadyProbe.mintSessionToken(port, csrf);
+                    if (sessionToken != null && !sessionToken.isEmpty()) {
+                        break;
+                    }
+                    if (stopping) {
+                        return false;
+                    }
+                    ProcessUtils.sleep(200);
+                }
                 CoreRuntimeState.sessionToken = sessionToken;
                 CoreRuntimeState.serverUrl = CoreUrl.startUrl(port);
                 CoreRuntimeState.lastError = null;

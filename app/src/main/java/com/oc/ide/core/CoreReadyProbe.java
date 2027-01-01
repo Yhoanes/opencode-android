@@ -157,21 +157,48 @@ public final class CoreReadyProbe {
                     }
                 }
             }
-            String setCookie = connectConn.getHeaderField("Set-Cookie");
-            if (setCookie != null) {
-                String prefix = "opencode_session_" + port + "=";
-                int idx = setCookie.indexOf(prefix);
-                if (idx >= 0) {
-                    int start = idx + prefix.length();
-                    int semi = setCookie.indexOf(';', start);
-                    return semi > start ? setCookie.substring(start, semi) : setCookie.substring(start);
-                }
+            String cookieToken = extractSessionCookie(connectConn, port);
+            if (cookieToken != null && !cookieToken.isEmpty()) {
+                return cookieToken;
             }
         } catch (Exception e) {
             Log.w(TAG, "mintSessionToken failed: " + e.getMessage());
         } finally {
             if (pairConn != null) pairConn.disconnect();
             if (connectConn != null) connectConn.disconnect();
+        }
+        return null;
+    }
+
+    private static String extractSessionCookie(HttpURLConnection conn, int port) {
+        java.util.Map<String, java.util.List<String>> headers = conn.getHeaderFields();
+        if (headers == null) {
+            return null;
+        }
+        String portName = "opencode_session_" + port;
+        for (java.util.Map.Entry<String, java.util.List<String>> entry : headers.entrySet()) {
+            String key = entry.getKey();
+            if (key == null || !"set-cookie".equalsIgnoreCase(key)) {
+                continue;
+            }
+            java.util.List<String> values = entry.getValue();
+            if (values == null) {
+                continue;
+            }
+            for (String setCookie : values) {
+                if (setCookie == null) continue;
+                int semi = setCookie.indexOf(';');
+                String pair = semi >= 0 ? setCookie.substring(0, semi) : setCookie;
+                int eq = pair.indexOf('=');
+                if (eq <= 0) continue;
+                String name = pair.substring(0, eq).trim();
+                if ("opencode_session".equals(name) || portName.equals(name) || name.startsWith("opencode_session_")) {
+                    String val = pair.substring(eq + 1).trim();
+                    if (!val.isEmpty()) {
+                        return val;
+                    }
+                }
+            }
         }
         return null;
     }

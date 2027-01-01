@@ -19,6 +19,9 @@ public final class RuntimeManager {
 
     public static final String CORE_VERSION = RuntimeConfig.CORE_VERSION;
 
+    private static final String PREFS_NAME = "oc_runtime";
+    private static final String KEY_SERVER_PASSWORD = "server_password";
+
     private final Context appContext;
     private final String csrfToken;
     private final RuntimePaths paths;
@@ -27,9 +30,36 @@ public final class RuntimeManager {
 
     public RuntimeManager(Context context) {
         this.appContext = context.getApplicationContext();
-        this.csrfToken = UUID.randomUUID().toString();
         this.paths = new RuntimePaths(context);
+        this.csrfToken = loadOrCreateServerPassword(this.appContext, this.paths.getOcConfigDir());
         this.network = new NetworkMonitorHolder(context);
+    }
+
+    private static String loadOrCreateServerPassword(Context ctx, File ocConfigDir) {
+        android.content.SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        try {
+            File svcFile = new File(ocConfigDir, "service-stable.json");
+            if (svcFile.isFile() && svcFile.length() > 0) {
+                try (java.io.FileInputStream fis = new java.io.FileInputStream(svcFile)) {
+                    String raw = com.oc.ide.util.IoUtil.readAll(fis, "UTF-8").trim();
+                    if (!raw.isEmpty()) {
+                        String existing = new org.json.JSONObject(raw).optString("password", "").trim();
+                        if (!existing.isEmpty()) {
+                            prefs.edit().putString(KEY_SERVER_PASSWORD, existing).apply();
+                            return existing;
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        String saved = prefs.getString(KEY_SERVER_PASSWORD, "");
+        if (saved != null && !saved.isEmpty()) {
+            return saved;
+        }
+        String created = UUID.randomUUID().toString();
+        prefs.edit().putString(KEY_SERVER_PASSWORD, created).apply();
+        return created;
     }
 
     public Context appContext() {

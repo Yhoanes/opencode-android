@@ -125,6 +125,12 @@ public final class AndroidBridge {
     }
 
     @JavascriptInterface
+    public void reauthAndReload() {
+        if (!coreOriginActive) return;
+        ui.reauthAndReload();
+    }
+
+    @JavascriptInterface
     public boolean setTheme(String mode) {
         if (!coreOriginActive) return false;
         return themeBridge.setTheme(mode);

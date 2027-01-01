@@ -35,23 +35,10 @@ public final class AppLoader {
 
         String sessionToken = CoreRuntimeState.sessionToken;
         try {
-            CookieManager cm = CookieManager.getInstance();
-            cm.setAcceptCookie(true);
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                cm.setAcceptThirdPartyCookies(webView, true);
-            }
-            if (sessionToken != null && !sessionToken.isEmpty()) {
-                String cookie = "opencode_session_" + port + "=" + sessionToken
-                        + "; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax";
-                cm.setCookie("http://127.0.0.1:" + port, cookie);
-                cm.setCookie("http://localhost:" + port, cookie);
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                    cm.flush();
-                }
-            }
-        } catch (Exception e) {
-            Log.w(TAG, "cookie injection warning: " + e.getMessage());
+            android.webkit.WebViewDatabase.getInstance(context).clearHttpAuthUsernamePassword();
+        } catch (Exception ignored) {
         }
+        syncSessionCookie(webView, port, sessionToken);
 
         String hostTheme;
         if (theme != null && theme.mode() == ThemeColors.MODE_DARK) {
@@ -75,6 +62,62 @@ public final class AppLoader {
             Log.w(TAG, "default workspace mkdirs warning: " + e.getMessage());
         }
         webView.loadUrl("http://127.0.0.1:" + port + "/");
+    }
+
+    /**
+     * Expires any stale {@code opencode_session} or {@code opencode_session_*} cookies
+     * on loopback origins and writes only the current valid session token. This prevents
+     * Chromium from sending an obsolete cookie ahead of the fresh one (which caused
+     * permanent HTTP 401 -> "Connect to a server" screens across restarts).
+     */
+    public static void syncSessionCookie(WebView webView, int port, String sessionToken) {
+        try {
+            CookieManager cm = CookieManager.getInstance();
+            cm.setAcceptCookie(true);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && webView != null) {
+                cm.setAcceptThirdPartyCookies(webView, true);
+            }
+            String[] origins = new String[]{
+                    "http://127.0.0.1:" + port,
+                    "http://localhost:" + port
+            };
+            for (String origin : origins) {
+                clearStaleSessionCookies(cm, origin, port);
+                if (sessionToken != null && !sessionToken.isEmpty()) {
+                    String cookie = "opencode_session_" + port + "=" + sessionToken
+                            + "; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax";
+                    cm.setCookie(origin, cookie);
+                }
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                cm.flush();
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "cookie sync warning: " + e.getMessage());
+        }
+    }
+
+    private static void clearStaleSessionCookies(CookieManager cm, String origin, int port) {
+        String expiredAttrs = "=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT";
+        // Always expire bare `opencode_session` and known app ports even if hidden.
+        cm.setCookie(origin, "opencode_session" + expiredAttrs);
+        cm.setCookie(origin, "opencode_session_" + port + expiredAttrs);
+        cm.setCookie(origin, "opencode_session_45167" + expiredAttrs);
+        cm.setCookie(origin, "opencode_session_45168" + expiredAttrs);
+        try {
+            String existing = cm.getCookie(origin);
+            if (existing != null && !existing.isEmpty()) {
+                for (String part : existing.split(";")) {
+                    int eq = part.indexOf('=');
+                    if (eq <= 0) continue;
+                    String name = part.substring(0, eq).trim();
+                    if ("opencode_session".equals(name) || name.startsWith("opencode_session_")) {
+                        cm.setCookie(origin, name + expiredAttrs);
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     private static String resolveOpenCodeLocale() {

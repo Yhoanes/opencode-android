@@ -1581,7 +1581,77 @@
     return false;
   }
 
+  function triggerHostReauth(reason) {
+    try {
+      var bridge = window.Android || window.AndroidBridge;
+      if (!bridge || typeof bridge.reauthAndReload !== "function") return;
+      var now = Date.now();
+      var state = { at: 0, win: now, count: 0 };
+      try {
+        var raw = sessionStorage.getItem("__oc_reauth_state_v1");
+        if (raw) {
+          var parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === "object") state = parsed;
+        }
+      } catch (e) {}
+      if (now - (state.at || 0) < 6000) return;
+      if (now - (state.win || 0) > 60000) {
+        state.win = now;
+        state.count = 0;
+      }
+      if ((state.count || 0) >= 3) return;
+      state.at = now;
+      state.count = (state.count || 0) + 1;
+      try {
+        sessionStorage.setItem("__oc_reauth_state_v1", JSON.stringify(state));
+      } catch (e) {}
+      console.warn("[oc-android] triggering automatic reauth:", reason);
+      bridge.reauthAndReload();
+    } catch (e) {}
+  }
+
+  function installAuthSelfHeal() {
+    if (window.__OC_AUTH_SELF_HEAL__) return;
+    window.__OC_AUTH_SELF_HEAL__ = true;
+    try {
+      var origFetch = window.fetch;
+      if (typeof origFetch === "function") {
+        window.fetch = function (input, init) {
+          return origFetch.apply(this, arguments).then(function (resp) {
+            try {
+              if (resp && resp.status === 401) {
+                var u = typeof input === "string" ? input : (input && input.url ? input.url : "");
+                if (u) {
+                  var parsed = new URL(u, location.origin);
+                  if (parsed.origin === location.origin
+                      && parsed.pathname.indexOf("/api/") === 0
+                      && parsed.pathname !== "/api/pair") {
+                    triggerHostReauth("http_401:" + parsed.pathname);
+                  }
+                }
+              }
+            } catch (e) {}
+            return resp;
+          });
+        };
+      }
+    } catch (e) {}
+  }
+
+  function checkConnectScreenVisible() {
+    try {
+      // Only match the full-screen ConnectServerScreen input (`#server-connect-link`),
+      // NOT the manual Add Remote Server dialog (`#dialog-server-link`).
+      if (document.getElementById("server-connect-link")) {
+        triggerHostReauth("connect_server_screen");
+        return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+
   function initOnDomReady() {
+    installAuthSelfHeal();
     cleanupLegacyFloatingNodes();
     installBidiRtlStyles();
     if (!checkRootReady()) {
@@ -1594,8 +1664,10 @@
     }
     syncHostTheme();
     scheduleNativeUiSync();
+    checkConnectScreenVisible();
 
     var uiObs = new MutationObserver(function (mutations) {
+      checkConnectScreenVisible();
       if (hasActionableSurfaceInMutations(mutations)) {
         scheduleNativeUiSync();
       }

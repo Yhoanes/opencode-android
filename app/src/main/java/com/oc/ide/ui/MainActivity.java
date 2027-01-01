@@ -79,6 +79,10 @@ public class MainActivity extends Activity
     private int mainFrameRetryCount = 0;
     private static final int MAX_MAIN_FRAME_RETRIES = 4;
     private static final long IDLE_POLL_INTERVAL_MS = 2500;
+    private long lastReauthAtMs = 0L;
+    private long reauthWindowStartMs = 0L;
+    private int reauthAttemptsInWindow = 0;
+    private volatile boolean reauthInFlight = false;
     private long splashDeadline;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -216,6 +220,86 @@ public class MainActivity extends Activity
         } catch (Exception ignored) {
         }
         handler.postDelayed(this::startCoreService, 400);
+    }
+
+    /**
+     * Re-mints a fresh session cookie, clears all stale opencode_session* entries and
+     * cached HTTP auth credentials, and reloads the local OpenCode origin. Rate-limited
+     * so transient errors can never trigger a reload loop.
+     */
+    public void reauthAndReload() {
+        if (reauthInFlight || webViewHost == null || runtimeManager == null) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (now - lastReauthAtMs < 5000L) {
+            return;
+        }
+        if (now - reauthWindowStartMs > 60000L) {
+            reauthWindowStartMs = now;
+            reauthAttemptsInWindow = 0;
+        }
+        if (reauthAttemptsInWindow >= 4) {
+            Log.w(TAG, "reauthAndReload: max attempts reached in current window");
+            return;
+        }
+        lastReauthAtMs = now;
+        reauthAttemptsInWindow++;
+        reauthInFlight = true;
+        final int port = com.oc.ide.core.CoreRuntimeState.httpsPort;
+        new Thread(() -> {
+            try {
+                String password = com.oc.ide.core.CoreRuntimeState.csrfToken;
+                String token = com.oc.ide.core.CoreReadyProbe.mintSessionToken(port, password);
+                if (token == null || token.isEmpty()) {
+                    // Fallback: re-read password from service-stable.json in case it was rotated via CLI.
+                    String diskPwd = readServicePassword(runtimeManager.getOcConfigDir());
+                    if (diskPwd != null && !diskPwd.isEmpty() && !diskPwd.equals(password)) {
+                        com.oc.ide.core.CoreRuntimeState.csrfToken = diskPwd;
+                        token = com.oc.ide.core.CoreReadyProbe.mintSessionToken(port, diskPwd);
+                    }
+                }
+                final String finalToken = token;
+                handler.post(() -> {
+                    try {
+                        if (finalToken != null && !finalToken.isEmpty() && webViewHost != null) {
+                            com.oc.ide.core.CoreRuntimeState.sessionToken = finalToken;
+                            Log.i(TAG, "reauthAndReload: minted fresh session token; reloading WebView");
+                            webViewHost.loadApp();
+                        } else if (com.oc.ide.core.CoreRuntimeState.serverUrl != null) {
+                            Log.w(TAG, "reauthAndReload: mint failed; restarting core service");
+                            CoreServiceLauncher.stop(MainActivity.this);
+                            appLoaded = false;
+                            loadedGeneration = -1;
+                            handler.postDelayed(MainActivity.this::startCoreService, 400);
+                        }
+                    } finally {
+                        reauthInFlight = false;
+                    }
+                });
+            } catch (Exception e) {
+                Log.w(TAG, "reauthAndReload warning: " + e.getMessage());
+                reauthInFlight = false;
+            }
+        }, "OcReauthThread").start();
+    }
+
+    private static String readServicePassword(java.io.File ocConfigDir) {
+        try {
+            java.io.File f = new java.io.File(ocConfigDir, "service-stable.json");
+            if (!f.isFile() || f.length() == 0) {
+                return null;
+            }
+            try (java.io.FileInputStream fis = new java.io.FileInputStream(f)) {
+                String raw = com.oc.ide.util.IoUtil.readAll(fis, "UTF-8").trim();
+                if (!raw.isEmpty()) {
+                    String p = new org.json.JSONObject(raw).optString("password", "").trim();
+                    return p.isEmpty() ? null : p;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
     }
 
     /**
@@ -400,6 +484,13 @@ public class MainActivity extends Activity
         handler.post(pollServer);
         applyHighRefreshRate();
         if (webViewHost != null) {
+            if (appLoaded && CoreRuntimeState.sessionToken != null
+                    && !CoreRuntimeState.sessionToken.isEmpty() && androidBridge != null) {
+                com.oc.ide.ui.webview.AppLoader.syncSessionCookie(
+                        webViewHost.getWebView(),
+                        androidBridge.getEnginePort(),
+                        CoreRuntimeState.sessionToken);
+            }
             AppLifecycle.resume(webViewHost.getWebView());
             com.oc.ide.update.AppUpdateManager.getInstance(this)
                     .onActivityResumed(this, webViewHost.getWebView());

@@ -63,4 +63,18 @@ public final class UiBridge {
             }
         });
     }
+
+    public void reauthAndReload() {
+        Log.w(TAG, "reauthAndReload() requested from JavaScript");
+        final MainActivity host = this.activity;
+        if (host == null) {
+            return;
+        }
+        host.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                host.reauthAndReload();
+            }
+        });
+    }
 }
